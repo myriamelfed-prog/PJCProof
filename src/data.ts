@@ -3,6 +3,7 @@
 /* ------------------------------------------------------------------ */
 
 export type Canal = "SMS" | "MAIL";
+export type PointageStatut = "Validé" | "À sceller";
 
 export interface Personne {
   id: string;
@@ -28,13 +29,53 @@ export interface Pointage {
   canal: Canal;
   hash: string;
   signature: string; // dataURL
-  statut: "Validé";
+  statut: PointageStatut;
+  horsLigne?: boolean;
 }
 
 export interface Statut {
   label: "En règle" | "Manquement" | "À convoquer";
   tone: "ok" | "danger" | "warn";
   detail: string;
+}
+
+/* ----------------------- administration (EX-ADM) --------------------- */
+
+export interface Signalement {
+  id: string;
+  personneId: string;
+  creeLe: string;
+  par: string;
+  etat: "En attente" | "Transmis" | "Pris en charge";
+  transmisLe?: string;
+  acquitteLe?: string;
+  refAcquit?: string;
+  motif: string;
+}
+
+export interface SitePjc {
+  id: string;
+  nom: string;
+  type: "Commissariat" | "Brigade";
+  ressort: string;
+  actif: boolean;
+}
+
+export interface AgentCompte {
+  badge: string;
+  nom: string;
+  grade: string;
+  siteId: string;
+  actif: boolean;
+  revue?: string;
+}
+
+export interface Habilitation {
+  compte: string;
+  terminal: boolean;
+  greffe: boolean;
+  exportCsv: boolean;
+  signalement: boolean;
 }
 
 export const AGENTS = ["Brig. A. MERCIER", "GAV. L. FONTAINE", "Adj. S. KACI"];
@@ -171,6 +212,10 @@ function isoAgo(days: number, h: number, m: number): string {
   return d.toISOString();
 }
 
+export function isSameDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
 /* --------------------------- signatures ----------------------------- */
 
 const SCRIBBLES = [
@@ -182,7 +227,7 @@ const SCRIBBLES = [
 export function scribble(i: number): string {
   const d = SCRIBBLES[i % SCRIBBLES.length];
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='280' height='100' viewBox='0 0 280 100'><path d='${d}' fill='none' stroke='%23123757' stroke-width='3.4' stroke-linecap='round'/></svg>`;
-  return `data:image/svg+xml;utf8,${svg.replace(/\n/g, "")}`;
+  return `image/svg+xml;utf8,${svg.replace(/\n/g, "")}`;
 }
 
 /* --------------------------- jeu de démo ---------------------------- */
@@ -229,33 +274,69 @@ export function seedPointages(): Pointage[] {
 
 /* ---------------------------- persistance --------------------------- */
 
-const KEY = "pjc-records-v1";
-
-export function loadRecords(): Pointage[] {
+function load<T>(key: string, seed: () => T): T {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Pointage[];
-      if (Array.isArray(parsed) && parsed.length) return parsed;
-    }
-  } catch {
-    /* ignore */
-  }
-  const seeded = seedPointages();
-  try {
-    localStorage.setItem(KEY, JSON.stringify(seeded));
-  } catch {
-    /* ignore */
-  }
-  return seeded;
+    const raw = localStorage.getItem(key);
+    if (raw) return JSON.parse(raw) as T;
+  } catch { /* ignore */ }
+  const s = seed();
+  try { localStorage.setItem(key, JSON.stringify(s)); } catch { /* ignore */ }
+  return s;
 }
 
+function save(key: string, value: unknown): void {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* ignore */ }
+}
+
+export function loadRecords(): Pointage[] {
+  return load<Pointage[]>("pjc-records-v1", seedPointages);
+}
 export function saveRecords(records: Pointage[]): void {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(records));
-  } catch {
-    /* ignore */
-  }
+  save("pjc-records-v1", records);
+}
+
+export function loadSignalements(): Signalement[] {
+  return load<Signalement[]>("pjc-signalements-v1", () => []);
+}
+export function saveSignalements(list: Signalement[]): void {
+  save("pjc-signalements-v1", list);
+}
+
+/* ---------------------- administration : seeds ---------------------- */
+
+export const SITES_SEED: SitePjc[] = [
+  { id: "s1", nom: "Commissariat central de Bordeaux", type: "Commissariat", ressort: "TJ Bordeaux", actif: true },
+  { id: "s2", nom: "Commissariat de Mérignac", type: "Commissariat", ressort: "TJ Bordeaux", actif: true },
+  { id: "s3", nom: "Brigade de gendarmerie de Libourne", type: "Brigade", ressort: "TJ Libourne", actif: true },
+  { id: "s4", nom: "Commissariat d'Arcachon", type: "Commissariat", ressort: "TJ Bordeaux", actif: true },
+  { id: "s5", nom: "Brigade de gendarmerie de Langon", type: "Brigade", ressort: "TJ Bordeaux", actif: false },
+];
+
+export const AGENTS_SEED: AgentCompte[] = [
+  { badge: "BRIG-0412", nom: "A. MERCIER", grade: "Brigadier", siteId: "s1", actif: true, revue: "12/01/2026" },
+  { badge: "GAV-0451", nom: "L. FONTAINE", grade: "GAV", siteId: "s1", actif: true },
+  { badge: "ADJ-0233", nom: "S. KACI", grade: "Adjudant", siteId: "s3", actif: true },
+  { badge: "GPX-0987", nom: "C. VERDIER", grade: "Gardien de la paix", siteId: "s2", actif: false },
+];
+
+export const HABIL_SEED: Habilitation[] = [
+  { compte: "BRIG-0412", terminal: true, greffe: false, exportCsv: true, signalement: false },
+  { compte: "GAV-0451", terminal: true, greffe: false, exportCsv: false, signalement: false },
+  { compte: "ADJ-0233", terminal: true, greffe: false, exportCsv: true, signalement: false },
+  { compte: "GPX-0987", terminal: false, greffe: false, exportCsv: false, signalement: false },
+];
+
+export interface AdminBundle {
+  agents: AgentCompte[];
+  sites: SitePjc[];
+  perms: Habilitation[];
+}
+
+export function loadAdmin(): AdminBundle {
+  return load<AdminBundle>("pjc-admin-v1", () => ({ agents: AGENTS_SEED, sites: SITES_SEED, perms: HABIL_SEED }));
+}
+export function saveAdmin(b: AdminBundle): void {
+  save("pjc-admin-v1", b);
 }
 
 /* ------------------------------ métier ------------------------------ */
@@ -275,7 +356,7 @@ export function statutDe(p: Personne, records: Pointage[]): Statut {
     return {
       label: "Manquement",
       tone: "danger",
-      detail: `Dernier pointage il y a ${d} j — délai réglementaire de ${p.freqJours} j dépassé. Signalement au greffe requis.`,
+      detail: `Dernier pointage il y a ${d} j — délai réglementaire de ${p.freqJours} j dépassé. Signalement au greffe requis (EX-GRE-04).`,
     };
   return { label: "En règle", tone: "ok", detail: `Dernier pointage il y a ${d} j — cadence ${p.freqLabel.toLowerCase()} respectée.` };
 }
@@ -288,6 +369,32 @@ export function prochainPointage(p: Personne, records: Pointage[]): Date {
   next.setHours(9, 0, 0, 0);
   while (next.getTime() < Date.now()) next.setDate(next.getDate() + p.freqJours);
   return next;
+}
+
+export function prochainesEcheances(p: Personne, records: Pointage[], n: number): Date[] {
+  const res: Date[] = [prochainPointage(p, records)];
+  while (res.length < n) {
+    const d = new Date(res[res.length - 1]);
+    d.setDate(d.getDate() + p.freqJours);
+    res.push(d);
+  }
+  return res;
+}
+
+export function echeancesMois(p: Personne, records: Pointage[], year: number, month: number): Date[] {
+  const monthStart = new Date(year, month, 1);
+  const monthEnd = new Date(year, month + 1, 0, 23, 59, 59);
+  const last = dernierPointage(p, records);
+  const d = last ? new Date(last.dateISO) : new Date();
+  d.setHours(9, 0, 0, 0);
+  while (d.getTime() > monthStart.getTime()) d.setDate(d.getDate() - p.freqJours);
+  const res: Date[] = [];
+  for (let i = 0; i < 400; i++) {
+    if (d.getTime() > monthEnd.getTime()) break;
+    if (d.getTime() >= monthStart.getTime()) res.push(new Date(d));
+    d.setDate(d.getDate() + p.freqJours);
+  }
+  return res;
 }
 
 export function countdown(target: Date): { d: number; h: number; m: number; s: number; past: boolean } {
@@ -325,14 +432,14 @@ export function nextRef(records: Pointage[]): string {
   return `PJC-${year}-${String(max + 1).padStart(6, "0")}`;
 }
 
-export function initials(p: Personne): string {
-  return `${p.prenom[0]}${p.nom[0]}`;
+export function lastRefNote(records: Pointage[]): string {
+  if (!records.length) return "Aucun pointage enregistré sur ce poste.";
+  const last = [...records].sort((a, b) => b.dateISO.localeCompare(a.dateISO))[0];
+  return `Dernier pointage scellé sur ce poste : ${last.ref} — ${fmtDateTime(last.dateISO)}.`;
 }
 
-export function lastRefNote(records: Pointage[]): string {
-  if (!records.length) return "Aucune référence émise.";
-  const ref = [...records].sort((a, b) => b.ref.localeCompare(a.ref))[0].ref;
-  return `Dernière référence émise : ${ref}`;
+export function initials(p: Personne): string {
+  return `${p.prenom[0]}${p.nom[0]}`;
 }
 
 export function maskTel(t: string): string {
