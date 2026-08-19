@@ -1,0 +1,132 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Archivo", "IBM Plex Sans", sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --color-ink: #0c1723;
+  --color-navy: #0d2440;
+  --color-navy2: #123757;
+  --color-royal: #1b4f8a;
+  --color-paper: #eef1f5;
+  --color-line: #d5dde6;
+  --color-crimson: #c42b2b;
+  --color-danger: #b3261e;
+  --color-ok: #177245;
+  --color-warn: #96570a;
+  --color-flagblue: #0055a4;
+  --color-flagred: #ef4135;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: var(--font-body);
+  color: var(--color-ink);
+  background:
+    radial-gradient(1100px 520px at 88% -6%, rgba(27, 79, 138, 0.12), transparent 62%),
+    radial-gradient(900px 480px at -12% 108%, rgba(196, 43, 43, 0.08), transparent 58%),
+    repeating-linear-gradient(0deg, rgba(13, 36, 64, 0.03) 0 1px, transparent 1px 54px),
+    repeating-linear-gradient(90deg, rgba(13, 36, 64, 0.03) 0 1px, transparent 1px 54px),
+    var(--color-paper);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--color-crimson);
+  color: #fff;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #a9b7c6 transparent;
+}
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: #a9b7c6; border-radius: 8px; }
+
+/* ---------- animations ---------- */
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes slide-right {
+  from { opacity: 0; transform: translateX(28px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes shake-x {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-7px); }
+  40% { transform: translateX(7px); }
+  60% { transform: translateX(-5px); }
+  80% { transform: translateX(5px); }
+}
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.72); }
+}
+@keyframes stamp-in {
+  0% { opacity: 0; transform: scale(1.35) rotate(-14deg); }
+  60% { opacity: 1; transform: scale(0.94) rotate(-8deg); }
+  100% { opacity: 1; transform: scale(1) rotate(-8deg); }
+}
+@keyframes bar-grow {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+
+.anim-fade-up { animation: fade-up 0.55s cubic-bezier(0.22, 0.7, 0.3, 1) both; }
+.anim-slide-right { animation: slide-right 0.35s cubic-bezier(0.22, 0.7, 0.3, 1) both; }
+.anim-shake { animation: shake-x 0.4s ease-in-out; }
+.anim-stamp { animation: stamp-in 0.5s cubic-bezier(0.22, 0.9, 0.3, 1.2) both; }
+.anim-bar { animation: bar-grow 0.7s cubic-bezier(0.22, 0.7, 0.3, 1) both; transform-origin: bottom; }
+
+.pulse-dot { animation: pulse-dot 1.6s ease-in-out infinite; }
+
+/* reveal on scroll */
+.rv {
+  opacity: 0;
+  transform: translateY(22px);
+  transition: opacity 0.65s cubic-bezier(0.22, 0.7, 0.3, 1), transform 0.65s cubic-bezier(0.22, 0.7, 0.3, 1);
+}
+.rv.is-in { opacity: 1; transform: translateY(0); }
+
+/* tricolore */
+.trico {
+  background: linear-gradient(
+    90deg,
+    var(--color-flagblue) 0 33.4%,
+    #ffffff 33.4% 66.7%,
+    var(--color-flagred) 66.7% 100%
+  );
+}
+
+/* signature pad cross mark */
+.pad-surface { touch-action: none; cursor: crosshair; }
+
+/* ---------- impression : seul le récépissé ---------- */
+@media print {
+  body { background: #fff !important; }
+  body * { visibility: hidden; }
+  .print-zone, .print-zone * { visibility: visible; }
+  .print-zone {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    box-shadow: none !important;
+    border: none !important;
+  }
+  .no-print { display: none !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  html { scroll-behavior: auto; }
+}
