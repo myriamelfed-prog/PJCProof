@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import JSZip from "jszip";
 import { PHP_FILES, type PhpFile } from "../PhpBundle";
 import { Chip, IcCheck, IcDatabase, IcDownload, IcFile, IcLink, IcLock, IcRefresh, IcScale } from "./ui";
@@ -57,9 +57,92 @@ define('PJC_VERSION', '1.2.0');
 define('PJC_VERSION_DATE', '2026-03-10');
 `;
 
-async function sha256Hex(s: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
-  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+/** SHA-256 — Web Crypto si contexte sécurisé, sinon implémentation JS pure. */
+const K256 = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+function sha256Pure(input: string): string {
+  const data = new TextEncoder().encode(input);
+  const bitLen = data.length * 8;
+  const padded = new Uint8Array((((data.length + 8) >> 6) << 6) + 64);
+  padded.set(data);
+  padded[data.length] = 0x80;
+  const dv = new DataView(padded.buffer);
+  dv.setUint32(padded.length - 4, bitLen >>> 0);
+  dv.setUint32(padded.length - 8, Math.floor(bitLen / 4294967296));
+  let [h0, h1, h2, h3, h4, h5, h6, h7] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const w = new Uint32Array(64);
+  for (let i = 0; i < padded.length; i += 64) {
+    for (let t = 0; t < 16; t++) w[t] = dv.getUint32(i + t * 4);
+    for (let t = 16; t < 64; t++) {
+      const s0 = ((w[t - 15] >>> 7) | (w[t - 15] << 25)) ^ ((w[t - 15] >>> 18) | (w[t - 15] << 14)) ^ (w[t - 15] >>> 3);
+      const s1 = ((w[t - 2] >>> 17) | (w[t - 2] << 15)) ^ ((w[t - 2] >>> 19) | (w[t - 2] << 13)) ^ (w[t - 2] >>> 10);
+      w[t] = (w[t - 16] + s0 + w[t - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, h] = [h0, h1, h2, h3, h4, h5, h6, h7];
+    for (let t = 0; t < 64; t++) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + K256[t] + w[t]) >>> 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+  }
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map((x) => x.toString(16).padStart(8, "0")).join("");
+}
+function sha256Hex(s: string): string {
+  return sha256Pure(s);
+}
+
+/** Construit le zip du paquet correctif v1.2.0 (manifest + fichiers + empreintes réelles). */
+async function buildPatchBlob(): Promise<{ blob: Blob; fichiers: string[] }> {
+  const pick = (p: string) => {
+    const f = PHP_FILES.find((x) => x.path === p);
+    if (!f) throw new Error(p + " introuvable");
+    return f.content;
+  };
+  const files: Record<string, string> = {
+    "version.php": VERSION_110,
+    "upload.php": pick("upload.php"),
+    "includes/layout.php": pick("includes/layout.php"),
+    "migrations/002_v1.2_documents.sql": pick("migrations/002_v1.2_documents.sql"),
+  };
+  const hashed: Record<string, string> = {};
+  for (const [path, content] of Object.entries(files)) {
+    hashed[path] = sha256Hex(content);
+  }
+  const manifest = {
+    version: "1.2.0",
+    min_current: "1.0.0",
+    release_date: "2026-03-10",
+    titre: "PJC 1.2.0 — Patch correctif : espace documentaire (upload)",
+    notes: [
+      "Espace documentaire — téléversement des pièces du contrôle judiciaire (EX-TER-08)",
+      "Tables documents et enrolements créées par la migration 002",
+      "Empreinte SHA-256 de chaque fichier déposé, inscrite à l'audit",
+      "Nouveau lien « Espace documentaire » dans la navigation agent/admin",
+    ],
+    migrations: ["migrations/002_v1.2_documents.sql"],
+    files: hashed,
+  };
+  const zip = new JSZip();
+  zip.file("update.manifest.json", JSON.stringify(manifest, null, 2));
+  for (const [path, content] of Object.entries(files)) {
+    zip.file(path, content);
+  }
+  const blob = await zip.generateAsync({ type: "blob" });
+  return { blob, fichiers: ["update.manifest.json", ...Object.keys(files)] };
 }
 
 export default function PhpVersion({ notify }: { notify: Notify }) {
@@ -67,6 +150,33 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
   const [copied, setCopied] = useState<string | null>(null);
   const [zipping, setZipping] = useState(false);
   const [packaging, setPackaging] = useState(false);
+  const [packUrl, setPackUrl] = useState<string | null>(null);
+  const [packMeta, setPackMeta] = useState<{ fichiers: string[]; ko: number } | null>(null);
+
+  /* Pré-génération du paquet correctif au montage — le téléchargement est ensuite instantané */
+  useEffect(() => {
+    let alive = true;
+    let url: string | null = null;
+    (async () => {
+      try {
+        const { blob, fichiers } = await buildPatchBlob();
+        if (!alive) return;
+        url = URL.createObjectURL(blob);
+        setPackUrl(url);
+        setPackMeta({ fichiers, ko: Math.max(1, Math.round(blob.size / 1024)) });
+      } catch {
+        /* la barre de téléchargement reste simplement masquée */
+      }
+    })();
+    return () => {
+      alive = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, []);
+
+  const telechargerPaquet = () => {
+    notify("Paquet pjc-maj-1.2.0-upload.zip téléchargé — déposez-le dans update.php, puis « Installer la mise à jour »", "ok");
+  };
 
   const lines = useMemo(() => selected.content.split("\n").length, [selected]);
   const totalLines = useMemo(() => PHP_FILES.reduce((a, f) => a + f.content.split("\n").length, 0), []);
@@ -122,44 +232,7 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
   const downloadUpdatePack = async () => {
     setPackaging(true);
     try {
-      const pick = (p: string) => {
-        const f = PHP_FILES.find((x) => x.path === p);
-        if (!f) throw new Error(p + " introuvable");
-        return f.content;
-      };
-      const mig = pick("migrations/002_v1.2_documents.sql");
-      const upload = pick("upload.php");
-      const layout = pick("includes/layout.php");
-      const files: Record<string, string> = {
-        "version.php": VERSION_110,
-        "upload.php": upload,
-        "includes/layout.php": layout,
-        "migrations/002_v1.2_documents.sql": mig,
-      };
-      const hashed: Record<string, string> = {};
-      for (const [path, content] of Object.entries(files)) {
-        hashed[path] = await sha256Hex(content);
-      }
-      const manifest = {
-        version: "1.2.0",
-        min_current: "1.0.0",
-        release_date: "2026-03-10",
-        titre: "PJC 1.2.0 — Patch correctif : espace documentaire (upload)",
-        notes: [
-          "Espace documentaire — téléversement des pièces du contrôle judiciaire (EX-TER-08)",
-          "Tables documents et enrolements créées par la migration 002",
-          "Empreinte SHA-256 de chaque fichier déposé, inscrite à l'audit",
-          "Nouveau lien « Espace documentaire » dans la navigation agent/admin",
-        ],
-        migrations: ["migrations/002_v1.2_documents.sql"],
-        files: hashed,
-      };
-      const zip = new JSZip();
-      zip.file("update.manifest.json", JSON.stringify(manifest, null, 2));
-      for (const [path, content] of Object.entries(files)) {
-        zip.file(path, content);
-      }
-      const blob = await zip.generateAsync({ type: "blob" });
+      const { blob } = await buildPatchBlob();
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = "pjc-maj-1.2.0-upload.zip";
@@ -174,7 +247,7 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
   };
 
   return (
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
+    <div className={`mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 ${packUrl ? "pb-32" : ""}`}>
       {/* ------------------------- bannière ------------------------- */}
       <div className="rv is-in relative overflow-hidden bg-navy text-white">
         <div className="trico absolute inset-x-0 top-0 h-[5px]" />
@@ -186,7 +259,7 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
           <div className="max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
               <Chip tone="crimson"><IcDatabase className="h-3 w-3" /> Pack de déploiement</Chip>
-              <span className="font-mono text-[11px] text-white/60">PHP 8 · MySQL · HTML/CSS — v1.0.0 → 1.1.0 · {totalLines} lignes · {PHP_FILES.length} fichiers</span>
+              <span className="font-mono text-[11px] text-white/60">PHP 8 · MySQL · HTML/CSS — base v1.0.0 · patch v1.2.0 · {totalLines} lignes · {PHP_FILES.length} fichiers</span>
             </div>
             <h1 className="mt-4 font-display text-4xl font-black uppercase leading-[0.95] tracking-tight sm:text-5xl">
               Version exploitable<br />
@@ -216,17 +289,34 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
               </span>
               <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/80">pjc-demo-php.zip — installation v1.0.0</span>
             </button>
-            <button
-              onClick={downloadUpdatePack}
-              disabled={packaging}
-              className="group flex w-full flex-col items-center gap-1 border-2 border-white/40 bg-white/5 px-10 py-4 transition-all hover:bg-white/15 hover:border-white active:scale-[0.98] disabled:opacity-60 cursor-pointer"
-            >
-              <span className="flex items-center gap-3 font-display text-[15px] font-black uppercase tracking-wide">
-                <IcRefresh className="h-5 w-5 transition-transform group-hover:rotate-180 duration-500" />
-                {packaging ? "Empreintes…" : "Patch correctif v1.2.0 (upload)"}
-              </span>
-              <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/60">pjc-maj-1.2.0-upload.zip → update.php</span>
-            </button>
+            {packUrl ? (
+              <a
+                href={packUrl}
+                download="pjc-maj-1.2.0-upload.zip"
+                onClick={telechargerPaquet}
+                className="group flex w-full flex-col items-center gap-1 border-2 border-white/50 bg-white/10 px-10 py-4 transition-all hover:bg-white/20 hover:border-white active:scale-[0.98]"
+              >
+                <span className="flex items-center gap-3 font-display text-[15px] font-black uppercase tracking-wide">
+                  <IcDownload className="h-5 w-5 transition-transform group-hover:translate-y-0.5" />
+                  Patch correctif v1.2.0 (upload)
+                </span>
+                <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/70">
+                  pjc-maj-1.2.0-upload.zip · {packMeta?.ko} Ko · prêt — {packMeta?.fichiers.length} fichiers
+                </span>
+              </a>
+            ) : (
+              <button
+                onClick={downloadUpdatePack}
+                disabled={packaging}
+                className="group flex w-full flex-col items-center gap-1 border-2 border-white/40 bg-white/5 px-10 py-4 transition-all hover:bg-white/15 hover:border-white active:scale-[0.98] disabled:opacity-60 cursor-pointer"
+              >
+                <span className="flex items-center gap-3 font-display text-[15px] font-black uppercase tracking-wide">
+                  <IcRefresh className={`h-5 w-5 ${packaging ? "animate-spin" : "transition-transform group-hover:rotate-180 duration-500"}`} />
+                  {packaging ? "Empreintes…" : "Patch correctif v1.2.0 (upload)"}
+                </span>
+                <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/60">pjc-maj-1.2.0-upload.zip → update.php</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -414,6 +504,35 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
         <IcLink className="h-3.5 w-3.5" />
         ⚠ Supprimer install.php et update.php après usage en environnement réel — pack fourni pour démonstration, données fictives
       </p>
+
+      {/* barre de téléchargement fixe — le lien est un vrai <a download>, aucun JS au clic */}
+      {packUrl && (
+        <div className="no-print fixed inset-x-0 bottom-0 z-40 border-t-2 border-flagred bg-navy text-white shadow-[0_-12px_34px_rgba(12,23,35,0.4)]">
+          <div className="trico h-[3px]" />
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-4 py-3 sm:px-6 lg:px-8">
+            <div className="flex items-center gap-3.5">
+              <span className="pulse-dot inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-flagred" />
+              <div>
+                <p className="font-display text-[13.5px] font-extrabold uppercase tracking-wide">
+                  Paquet de mise à jour <span className="text-flagred">prêt à installer</span>
+                </p>
+                <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-white/50">
+                  update.manifest.json + {packMeta?.fichiers.length} fichiers · empreintes SHA-256 réelles · {packMeta?.ko} Ko · v1.0.0 → v1.2.0
+                </p>
+              </div>
+            </div>
+            <a
+              href={packUrl}
+              download="pjc-maj-1.2.0-upload.zip"
+              onClick={telechargerPaquet}
+              className="group flex min-h-[46px] items-center gap-2.5 bg-flagred px-6 py-2.5 font-display text-[13px] font-black uppercase tracking-wide transition-all hover:bg-danger active:scale-[0.98]"
+            >
+              <IcDownload className="h-5 w-5 transition-transform group-hover:translate-y-0.5" />
+              Télécharger le .zip
+            </a>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
