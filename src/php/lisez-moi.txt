@@ -1,0 +1,67 @@
+================================================================
+ PJC — Pointage Judiciaire Contrôlé
+ Pack de démonstration PHP 8 / MySQL / HTML / CSS
+================================================================
+
+PRÉREQUIS
+  - PHP >= 8.0 avec l'extension pdo_mysql (XAMPP, WAMP, MAMP, Laragon)
+  - MySQL >= 5.7 ou MariaDB >= 10.3
+  OU Docker / docker-compose (fichiers fournis)
+
+----------------------------------------------------------------
+OPTION A — XAMPP / WAMP / MAMP
+----------------------------------------------------------------
+  1. Copiez le dossier « pjc » dans htdocs/ (XAMPP) ou www/ (WAMP).
+  2. Démarrez Apache et MySQL depuis le panneau de contrôle.
+  3. Ouvrez :  http://localhost/pjc/install.php
+  4. Renseignez : hôte localhost · utilisateur root · mot de passe
+     (celui de XAMPP, vide par défaut) · base pjc_demo
+  5. Cliquez « Installer » : la base, le schéma, les données de
+     démonstration et config.inc.php sont créés automatiquement.
+  6. Ouvrez http://localhost/pjc/ et connectez-vous.
+
+----------------------------------------------------------------
+OPTION B — Docker
+----------------------------------------------------------------
+  1. Placez-vous dans le dossier du projet.
+  2. docker compose up -d --build
+  3. Ouvrez :  http://localhost:8080/install.php
+     (hôte : db · utilisateur : root · mot de passe : root ·
+      base : pjc_demo — la base est pré-créée par le compose)
+
+----------------------------------------------------------------
+COMPTES DE DÉMONSTRATION
+----------------------------------------------------------------
+  Mot de passe commun : pjc2026
+
+  - Agent (police/gendarmerie)  →  terminal de pointage
+  - Greffe                      →  portail de consultation
+  - Supervisé                   →  espace personnel (choisir la personne)
+  - Administrateur              →  back-office + journal d'audit
+
+----------------------------------------------------------------
+DONNÉES & SÉCURITÉ
+----------------------------------------------------------------
+  - Données 100 % fictives, générées à l'installation.
+  - L'envoi SMS/e-mail est SIMULÉ : le code OTP s'affiche dans un
+    encart « passerelle simulée » (brancher OVH SMS / Twister en
+    production dans api.php, action send_otp).
+  - IMPORTANT : supprimez install.php après installation en
+    environnement réel. Fichiers fournis sans garantie, pour
+    démonstration uniquement.
+
+----------------------------------------------------------------
+CONTENU
+----------------------------------------------------------------
+  install.php            Installateur automatique (schéma + seeds)
+  index.php              Connexion multi-profils
+  pointage.php           Terminal police / gendarmerie (EX-TER-01→07)
+  api.php                Endpoints AJAX (OTP, pointage, scellement…)
+  greffe.php             Portail greffe (EX-GRE-01→05)
+  espace.php             Espace supervisé (EX-PPS-01→03)
+  admin.php              Administration + audit (EX-ADM-01→03)
+  includes/bootstrap.php PDO, sessions, helpers, audit chaîné
+  includes/layout.php    Gabarit HTML/CSS commun
+  assets/style.css       Feuille de style complète
+  Dockerfile / docker-compose.yml
+================================================================

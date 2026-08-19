@@ -1,34 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import CahierDesCharges from "./components/CahierDesCharges";
 import TerminalPolice from "./components/TerminalPolice";
 import Greffe from "./components/Greffe";
 import EspaceSupervise from "./components/EspaceSupervise";
 import Admin from "./components/Admin";
-import {
-  genHash, loadRecords, loadSignalements, saveRecords, saveSignalements, PERSONNES,
-  type Pointage, type Signalement,
-} from "./data";
+import PhpVersion from "./components/PhpVersion";
+import { loadRecords, saveRecords, loadSignalements, saveSignalements, PERSONNES, type Pointage, type Signalement } from "./data";
 import { appendEntry, loadAudit, saveAudit, type AuditEntry, type AuditRole } from "./audit";
-import { Chip, IcAlert, IcBuilding, IcCheck, IcEye, IcFile, IcKey, IcScale, IcUser } from "./components/ui";
+import { Chip, IcAlert, IcBuilding, IcCheck, IcDatabase, IcEye, IcFile, IcScale, IcUser } from "./components/ui";
 
 type ToastTone = "ok" | "err" | "info";
-interface Toast { id: number; msg: string; tone: ToastTone; }
-type View = "cdc" | "proto";
+interface Toast {
+  id: number;
+  msg: string;
+  tone: ToastTone;
+}
+
+type View = "cdc" | "proto" | "php";
 type Role = "police" | "greffe" | "sup" | "admin";
 
 const ROLES: { id: Role; label: string; icon: (p: { className?: string }) => React.ReactNode }[] = [
-  { id: "police", label: "Terminal police", icon: (p) => <IcBuilding {...p} /> },
+  { id: "police", label: "Terminal police / gendarmerie", icon: (p) => <IcBuilding {...p} /> },
   { id: "greffe", label: "Portail greffe", icon: (p) => <IcEye {...p} /> },
   { id: "sup", label: "Espace supervisé", icon: (p) => <IcUser {...p} /> },
-  { id: "admin", label: "Administration", icon: (p) => <IcKey {...p} /> },
+  { id: "admin", label: "Administration", icon: (p) => <IcDatabase {...p} /> },
 ];
-
-const ROLE_META: Record<Role, { actor: string; auditRole: AuditRole; label: string }> = {
-  police: { actor: "Brig. A. MERCIER", auditRole: "AGENT", label: "Terminal de pointage (police / gendarmerie)" },
-  greffe: { actor: "greffe.BLANCHET", auditRole: "GREFFE", label: "Portail greffe — consultation & suivi" },
-  sup: { actor: "portail-supervisé", auditRole: "PPSMJ", label: "Espace personnel supervisé" },
-  admin: { actor: "adm.ROCHE", auditRole: "ADMIN", label: "Back-office d'administration" },
-};
 
 function Clock() {
   const [now, setNow] = useState(() => new Date());
@@ -52,70 +48,62 @@ function Clock() {
 export default function App() {
   const [view, setView] = useState<View>("cdc");
   const [role, setRole] = useState<Role>("police");
-
   const [records, setRecords] = useState<Pointage[]>(() => loadRecords());
   const [signalements, setSignalements] = useState<Signalement[]>(() => loadSignalements());
   const [audit, setAudit] = useState<AuditEntry[]>(() => loadAudit());
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-  const recordsRef = useRef(records);
-  const sigRef = useRef(signalements);
-  const auditRef = useRef(audit);
-  recordsRef.current = records;
-  sigRef.current = signalements;
-  auditRef.current = audit;
-
   const notify = useCallback((msg: string, tone: ToastTone = "info") => {
     const id = Date.now() + Math.random();
     setToasts((t) => [...t.slice(-3), { id, msg, tone }]);
-    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4600);
+    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200);
   }, []);
 
-  /* journal d'audit chaîné — chaque action sensible est tracée (EX-ADM-02) */
-  const log = useCallback((action: string, detail: string, actor: string, auditRole: AuditRole) => {
-    const next = appendEntry(auditRef.current, { action, detail, actor, role: auditRole });
-    auditRef.current = next;
-    setAudit(next);
-    saveAudit(next);
+  const log = useCallback((action: string, detail: string, actor: string, role: AuditRole) => {
+    setAudit((prev) => {
+      const next = appendEntry(prev, { action, detail, actor, role });
+      saveAudit(next);
+      return next;
+    });
   }, []);
 
-  /* pointages */
   const addRecord = useCallback((rec: Pointage) => {
-    const next = [rec, ...recordsRef.current];
-    recordsRef.current = next;
-    setRecords(next);
-    saveRecords(next);
+    setRecords((prev) => {
+      const next = [rec, ...prev];
+      saveRecords(next);
+      return next;
+    });
   }, []);
 
-  const sealPending = useCallback((ids: string[]) => {
-    const next = recordsRef.current.map((r) =>
-      ids.includes(r.id) ? { ...r, statut: "Validé" as const, horsLigne: false, hash: genHash() } : r,
-    );
-    recordsRef.current = next;
-    setRecords(next);
-    saveRecords(next);
+  const sealRecords = useCallback((ids: string[]) => {
+    setRecords((prev) => {
+      const set = new Set(ids);
+      const next = prev.map((r) => (set.has(r.id) ? { ...r, statut: "Validé" as const, horsLigne: false } : r));
+      saveRecords(next);
+      return next;
+    });
   }, []);
 
-  /* signalements */
   const addSignalement = useCallback((s: Signalement) => {
-    const next = [s, ...sigRef.current];
-    sigRef.current = next;
-    setSignalements(next);
-    saveSignalements(next);
+    setSignalements((prev) => {
+      const next = [s, ...prev];
+      saveSignalements(next);
+      return next;
+    });
   }, []);
 
   const patchSignalement = useCallback((id: string, patch: Partial<Signalement>) => {
-    const next = sigRef.current.map((s) => (s.id === id ? { ...s, ...patch } : s));
-    sigRef.current = next;
-    setSignalements(next);
-    saveSignalements(next);
+    setSignalements((prev) => {
+      const next = prev.map((s) => (s.id === id ? { ...s, ...patch } : s));
+      saveSignalements(next);
+      return next;
+    });
   }, []);
 
-  /* chaque changement de profil est journalisé comme une ouverture de session */
   useEffect(() => {
-    const meta = ROLE_META[role];
-    log("CONNEXION", `Ouverture de session — ${meta.label}`, meta.actor, meta.auditRole);
-  }, [role, log]);
+    log("CONNEXION", "Ouverture de la session de démonstration PJC", "Opérateur", "SYSTÈME");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const switchView = (v: View) => {
     setView(v);
@@ -124,7 +112,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      {/* en-tête */}
+      {/* ------------------------------ en-tête ------------------------------ */}
       <header className="sticky top-0 z-40 shadow-[0_2px_14px_rgba(12,23,35,0.25)]">
         <div className="trico h-[3px]" />
         <div className="bg-navy text-white">
@@ -146,22 +134,31 @@ export default function App() {
             <nav className="flex items-center gap-1.5" aria-label="Navigation principale">
               <button
                 onClick={() => switchView("cdc")}
-                className={`flex items-center gap-2 px-3.5 py-2.5 font-display text-[12.5px] font-extrabold uppercase tracking-wide transition-colors sm:px-5 cursor-pointer ${
+                className={`flex items-center gap-2 px-3 py-2.5 font-display text-[12px] font-extrabold uppercase tracking-wide transition-colors sm:px-4 cursor-pointer ${
                   view === "cdc" ? "bg-white text-navy" : "text-white/70 hover:bg-white/10 hover:text-white"
                 }`}
               >
                 <IcFile className="h-4 w-4" />
-                <span className="hidden sm:inline">Cahier des charges</span>
-                <span className="sm:hidden">CDC</span>
+                <span className="hidden md:inline">Cahier des charges</span>
+                <span className="md:hidden">CDC</span>
               </button>
               <button
                 onClick={() => switchView("proto")}
-                className={`flex items-center gap-2 px-3.5 py-2.5 font-display text-[12.5px] font-extrabold uppercase tracking-wide transition-colors sm:px-5 cursor-pointer ${
+                className={`flex items-center gap-2 px-3 py-2.5 font-display text-[12px] font-extrabold uppercase tracking-wide transition-colors sm:px-4 cursor-pointer ${
                   view === "proto" ? "bg-white text-navy" : "text-white/70 hover:bg-white/10 hover:text-white"
                 }`}
               >
                 <IcCheck className="h-4 w-4" />
                 Prototype
+              </button>
+              <button
+                onClick={() => switchView("php")}
+                className={`flex items-center gap-2 px-3 py-2.5 font-display text-[12px] font-extrabold uppercase tracking-wide transition-colors sm:px-4 cursor-pointer ${
+                  view === "php" ? "bg-white text-navy" : "text-white/70 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                <IcDatabase className="h-4 w-4" />
+                Version PHP
               </button>
             </nav>
 
@@ -176,18 +173,18 @@ export default function App() {
                   <button
                     key={r.id}
                     onClick={() => setRole(r.id)}
-                    className={`flex min-h-[38px] items-center gap-2 border px-3.5 py-2 font-display text-[11.5px] font-extrabold uppercase tracking-wide transition-all cursor-pointer ${
+                    className={`flex items-center gap-2 border px-3.5 py-2 font-display text-[11.5px] font-extrabold uppercase tracking-wide transition-all cursor-pointer ${
                       role === r.id
                         ? "border-flagred bg-flagred text-white"
                         : "border-white/20 text-white/70 hover:border-white/50 hover:text-white"
                     }`}
                   >
                     {r.icon({ className: "h-4 w-4" })}
-                    <span className="hidden md:inline">{r.label}</span>
-                    <span className="md:hidden">{r.label.split(" ")[1] ?? r.label}</span>
+                    <span className="hidden sm:inline">{r.label}</span>
+                    <span className="sm:hidden">{r.label.split(" ")[0]}</span>
                   </button>
                 ))}
-                <span className="ml-auto hidden sm:block">
+                <span className="ml-auto hidden md:block">
                   <Chip tone="warn">Démonstration — données fictives</Chip>
                 </span>
               </div>
@@ -196,15 +193,13 @@ export default function App() {
         </div>
       </header>
 
-      {/* contenu */}
+      {/* ------------------------------- contenu ------------------------------- */}
       <main className="flex-1">
-        {view === "cdc" ? (
-          <CahierDesCharges />
-        ) : (
+        {view === "cdc" && <CahierDesCharges />}
+        {view === "php" && <PhpVersion notify={notify} />}
+        {view === "proto" && (
           <>
-            {role === "police" && (
-              <TerminalPolice records={records} onCreate={addRecord} onSeal={sealPending} log={log} notify={notify} />
-            )}
+            {role === "police" && <TerminalPolice records={records} onCreate={addRecord} onSeal={sealRecords} notify={notify} log={log} />}
             {role === "greffe" && (
               <Greffe
                 records={records}
@@ -212,12 +207,14 @@ export default function App() {
                 signalements={signalements}
                 onAddSig={addSignalement}
                 onPatchSig={patchSignalement}
-                log={log}
                 notify={notify}
+                log={log}
               />
             )}
-            {role === "sup" && <EspaceSupervise records={records} personnes={PERSONNES} log={log} notify={notify} />}
-            {role === "admin" && <Admin records={records} personnes={PERSONNES} audit={audit} log={log} notify={notify} />}
+            {role === "sup" && <EspaceSupervise records={records} personnes={PERSONNES} notify={notify} log={log} />}
+            {role === "admin" && (
+              <Admin records={records} personnes={PERSONNES} audit={audit} notify={notify} log={log} />
+            )}
           </>
         )}
       </main>
@@ -228,22 +225,22 @@ export default function App() {
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-4 py-5 sm:flex-row sm:px-6 lg:px-8">
           <p className="flex items-center gap-2.5">
             <IcScale className="h-4 w-4 text-flagred" />
-            <span className="font-display text-[13px] font-extrabold uppercase tracking-wide">PJC — Pointage judiciaire contrôlé</span>
+            <span className="font-display text-[13px] font-extrabold uppercase tracking-wide">
+              PJC — Pointage judiciaire contrôlé
+            </span>
           </p>
           <p className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-white/45">
             Art. 138 & 142-7 CPP · prototype — données fictives, sans valeur légale
           </p>
-          <p className="font-mono text-[10.5px] text-white/45">
-            Cahier des charges v1.0 —{" "}
-            <button onClick={() => switchView("cdc")} className="underline underline-offset-4 hover:text-white cursor-pointer">
-              relire le document
-            </button>
+          <p className="flex gap-4 font-mono text-[10.5px] text-white/45">
+            <button onClick={() => switchView("cdc")} className="underline underline-offset-4 hover:text-white cursor-pointer">Cahier des charges</button>
+            <button onClick={() => switchView("php")} className="underline underline-offset-4 hover:text-white cursor-pointer">Pack PHP/MySQL</button>
           </p>
         </div>
       </footer>
 
-      {/* toasts */}
-      <div className="pointer-events-none fixed bottom-5 right-5 z-[70] w-[min(92vw,360px)] space-y-2.5" role="status" aria-live="polite">
+      {/* -------------------------------- toasts -------------------------------- */}
+      <div className="pointer-events-none fixed bottom-5 right-5 z-[70] w-[min(92vw,340px)] space-y-2.5" role="status" aria-live="polite">
         {toasts.map((t) => (
           <div
             key={t.id}
