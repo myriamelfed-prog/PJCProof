@@ -53,8 +53,8 @@ const VERSION_110 = `<?php
    Ce fichier est remplacé automatiquement par les paquets de
    mise à jour (update.php). Ne pas modifier à la main.
    ================================================================ */
-define('PJC_VERSION', '1.1.0');
-define('PJC_VERSION_DATE', '2026-03-02');
+define('PJC_VERSION', '1.2.0');
+define('PJC_VERSION_DATE', '2026-03-10');
 `;
 
 async function sha256Hex(s: string): Promise<string> {
@@ -118,39 +118,54 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
     }
   };
 
-  /** Génère un VRAI paquet de mise à jour v1.1.0, installable par update.php */
+  /** Génère un VRAI paquet correctif v1.2.0 (upload documentaire), installable par update.php */
   const downloadUpdatePack = async () => {
     setPackaging(true);
     try {
-      const mig = PHP_FILES.find((f) => f.path === "migrations/001_v1.1_note_agent.sql");
-      if (!mig) throw new Error("migration introuvable");
+      const pick = (p: string) => {
+        const f = PHP_FILES.find((x) => x.path === p);
+        if (!f) throw new Error(p + " introuvable");
+        return f.content;
+      };
+      const mig = pick("migrations/002_v1.2_documents.sql");
+      const upload = pick("upload.php");
+      const layout = pick("includes/layout.php");
+      const files: Record<string, string> = {
+        "version.php": VERSION_110,
+        "upload.php": upload,
+        "includes/layout.php": layout,
+        "migrations/002_v1.2_documents.sql": mig,
+      };
+      const hashed: Record<string, string> = {};
+      for (const [path, content] of Object.entries(files)) {
+        hashed[path] = await sha256Hex(content);
+      }
       const manifest = {
-        version: "1.1.0",
+        version: "1.2.0",
         min_current: "1.0.0",
-        release_date: "2026-03-02",
-        titre: "PJC 1.1.0 — Note d'agent & journal des envois OTP",
+        release_date: "2026-03-10",
+        titre: "PJC 1.2.0 — Patch correctif : espace documentaire (upload)",
         notes: [
-          "Nouveau champ « note d'agent » sur les pointages",
-          "Table otp_logs — traçabilité des envois (conservation 24 h)",
-          "Champ photo optionnel sur les fiches personnes",
+          "Espace documentaire — téléversement des pièces du contrôle judiciaire (EX-TER-08)",
+          "Tables documents et enrolements créées par la migration 002",
+          "Empreinte SHA-256 de chaque fichier déposé, inscrite à l'audit",
+          "Nouveau lien « Espace documentaire » dans la navigation agent/admin",
         ],
-        migrations: ["migrations/001_v1.1_note_agent.sql"],
-        files: {
-          "version.php": await sha256Hex(VERSION_110),
-          "migrations/001_v1.1_note_agent.sql": await sha256Hex(mig.content),
-        } as Record<string, string>,
+        migrations: ["migrations/002_v1.2_documents.sql"],
+        files: hashed,
       };
       const zip = new JSZip();
       zip.file("update.manifest.json", JSON.stringify(manifest, null, 2));
-      zip.file("version.php", VERSION_110);
-      zip.file("migrations/001_v1.1_note_agent.sql", mig.content);
+      for (const [path, content] of Object.entries(files)) {
+        zip.file(path, content);
+      }
       const blob = await zip.generateAsync({ type: "blob" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = "pjc-maj-1.1.0.zip";
+      a.download = "pjc-maj-1.2.0-upload.zip";
       a.click();
       URL.revokeObjectURL(a.href);
-      notify("Paquet pjc-maj-1.1.0.zip prêt — déposez-le dans update.php", "ok");
+      notify("Paquet pjc-maj-1.2.0-upload.zip prêt — déposez-le dans update.php", "ok");
     } catch {
       notify("Génération du paquet impossible", "err");
     } finally {
@@ -208,9 +223,9 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
             >
               <span className="flex items-center gap-3 font-display text-[15px] font-black uppercase tracking-wide">
                 <IcRefresh className="h-5 w-5 transition-transform group-hover:rotate-180 duration-500" />
-                {packaging ? "Empreintes…" : "Paquet de maj v1.1.0"}
+                {packaging ? "Empreintes…" : "Patch correctif v1.2.0 (upload)"}
               </span>
-              <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/60">pjc-maj-1.1.0.zip → update.php</span>
+              <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/60">pjc-maj-1.2.0-upload.zip → update.php</span>
             </button>
           </div>
         </div>
@@ -256,11 +271,11 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
           <div className="border-t border-line bg-navy p-5 text-white lg:border-l lg:border-t-0">
             <p className="font-mono text-[10.5px] font-bold uppercase tracking-[0.16em] text-white/55">Démonstration immédiate</p>
             <p className="mt-2 text-[13.5px] leading-relaxed text-white/80">
-              Le bouton ci-contre génère un <strong className="text-white">vrai paquet v1.1.0</strong> : manifeste avec{" "}
-              <strong className="text-white">empreintes SHA-256 réelles</strong> (Web Crypto), nouveau <code className="font-mono text-[12px]">version.php</code>{" "}
-              et migration SQL. Déposez-le dans <code className="font-mono text-[12px]">update.php</code> : vérifiez à blanc, puis installez —
-              la base gagne la colonne <code className="font-mono text-[12px]">note</code>, la table <code className="font-mono text-[12px]">otp_logs</code>,
-              et l'opération apparaît dans l'audit.
+              Le bouton ci-contre génère un <strong className="text-white">vrai patch correctif v1.2.0</strong> : manifeste avec{" "}
+              <strong className="text-white">empreintes SHA-256 réelles</strong> (Web Crypto), nouveau <code className="font-mono text-[12px]">version.php</code>,
+              la page <code className="font-mono text-[12px]">upload.php</code> et la migration SQL. Déposez-le dans <code className="font-mono text-[12px]">update.php</code> :
+              vérifiez à blanc, puis installez — la base gagne les tables <code className="font-mono text-[12px]">documents</code> et{" "}
+              <code className="font-mono text-[12px]">enrolements</code>, le lien « Espace documentaire » apparaît, et l'opération est auditée.
             </p>
             <ul className="mt-4 space-y-1.5 border-t border-white/15 pt-3.5 text-[12.5px] text-white/70">
               <li>· Échec en cours d'application → <strong className="text-white">restauration automatique</strong> des fichiers</li>

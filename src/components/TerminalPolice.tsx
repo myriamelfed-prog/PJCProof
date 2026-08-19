@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState } from "react";
 import {
-  AGENTS, LIEUX, PERSONNES, fmtDate, fmtDateTime, genOtp, genHash, initials, lastRefNote, maskMail, maskTel, nextRef, statutDe,
-  type Canal, type Personne, type Pointage,
+  AGENTS, DOC_TYPES, LIEUX, PERSONNES, enroleDe, fmtDate, fmtDateTime, fmtTaille, genOtp, genHash, initials, lastRefNote,
+  loadDocs, loadEnrolements, maskMail, maskTel, nextRef, saveDocs, saveEnrolements, signatureNumeriqueSvg, statutDe,
+  type Canal, type DocPjc, type Personne, type Pointage,
 } from "../data";
 import type { AuditRole } from "../audit";
 import SignaturePad from "./SignaturePad";
 import Recu from "./Recu";
-import { Chip, Dot, IcAlert, IcCheck, IcChev, IcClock, IcEye, IcMail, IcPen, IcRefresh, IcSearch, IcShield, IcSms, IcUser, IcWifi, IcWifiOff, IcX } from "./ui";
+import { Chip, Dot, IcAlert, IcCheck, IcChev, IcClock, IcEye, IcFile, IcMail, IcPen, IcRefresh, IcSearch, IcShield, IcSms, IcUser, IcWifi, IcWifiOff, IcX } from "./ui";
 
 type Etape = 0 | 1 | 2 | 3 | 4 | 5;
 const ETAPES = ["Identification", "Contrôle", "Vérification OTP", "Confirmation", "Signature", "Scellement"];
@@ -52,6 +53,10 @@ export default function TerminalPolice({ records, onCreate, onSeal, log, notify 
   }, [q]);
 
   const pendings = useMemo(() => records.filter((r) => r.statut === "À sceller"), [records]);
+
+  /* enrôlement première visite (EX-TER-08/09) */
+  const [enrolements, setEnrolements] = useState(loadEnrolements);
+  const enrole = choisi ? !!enroleDe(choisi.id, enrolements) : true;
 
   /* ---------- helpers ---------- */
   const reinit = () => {
@@ -246,7 +251,14 @@ export default function TerminalPolice({ records, onCreate, onSeal, log, notify 
                           <span className={`block font-mono text-[10.5px] ${choisi?.id === p.id ? "text-white/60" : "text-ink/50"}`}>{p.dossier} · {p.naissance}</span>
                         </span>
                       </span>
-                      <IcChev className={`h-4 w-4 shrink-0 ${choisi?.id === p.id ? "text-white/70" : "text-ink/30"}`} />
+                      <span className="flex shrink-0 items-center gap-2">
+                        {!enroleDe(p.id, enrolements) && (
+                          <span className={`font-mono text-[9.5px] font-bold uppercase tracking-wide ${choisi?.id === p.id ? "text-flagred" : "text-warn"}`}>
+                            1ère visite
+                          </span>
+                        )}
+                        <IcChev className={`h-4 w-4 ${choisi?.id === p.id ? "text-white/70" : "text-ink/30"}`} />
+                      </span>
                     </button>
                   </li>
                 ))}
@@ -328,8 +340,19 @@ export default function TerminalPolice({ records, onCreate, onSeal, log, notify 
               </div>
             )}
 
+            {/* première visite : enrôlement obligatoire (EX-TER-08/09) */}
+            {choisi && !enrole && !termine && (
+              <Enrolement
+                p={choisi}
+                agent={agent}
+                log={log}
+                notify={notify}
+                onDone={() => setEnrolements(loadEnrolements())}
+              />
+            )}
+
             {/* étape 1 : contrôle */}
-            {choisi && etape === 1 && !termine && (
+            {choisi && enrole && etape === 1 && !termine && (
               <div className="anim-fade-up space-y-4">
                 <div className="grid gap-4 sm:grid-cols-[1.2fr_1fr]">
                   <div className="border border-line">
@@ -509,6 +532,343 @@ export default function TerminalPolice({ records, onCreate, onSeal, log, notify 
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/* ================================================================== */
+/*  Enrôlement « première visite » (EX-TER-08 & EX-TER-09)             */
+/*  1) téléversement des documents du contrôle judiciaire              */
+/*  2) vérification OTP du téléphone et de l'e-mail                    */
+/*  3) signature numérique — repli manuscrit EX-TER-05 si échec        */
+/* ================================================================== */
+
+function ContactVerif({
+  label, dest, canal, dejaOk, onOk,
+}: {
+  label: string;
+  dest: string;
+  canal: Canal;
+  dejaOk: boolean;
+  onOk: () => void;
+}) {
+  const [code, setCode] = useState<string | null>(null);
+  const [saisie, setSaisie] = useState("");
+  const [err, setErr] = useState("");
+  const [shake, setShake] = useState(false);
+
+  if (dejaOk) {
+    return (
+      <div className="flex items-center justify-between border border-ok/40 bg-ok/5 px-4 py-3">
+        <div>
+          <p className="text-[13px] font-semibold text-navy">{label}</p>
+          <p className="font-mono text-[11px] text-ink/55">{dest}</p>
+        </div>
+        <Chip tone="ok"><IcCheck className="h-3 w-3" /> Vérifié</Chip>
+      </div>
+    );
+  }
+
+  const envoyer = () => {
+    setCode(genOtp());
+    setSaisie("");
+    setErr("");
+  };
+
+  const verifier = () => {
+    if (!code) return;
+    if (saisie.trim() === code) {
+      onOk();
+    } else {
+      setErr("Code erroné — vérifiez le message reçu puis réessayez.");
+      setShake(true);
+      window.setTimeout(() => setShake(false), 450);
+    }
+  };
+
+  return (
+    <div className="border border-line bg-paper/50 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-[13px] font-semibold text-navy">{label}</p>
+          <p className="font-mono text-[11px] text-ink/55">{dest} · envoi par {canal}</p>
+        </div>
+        {!code && (
+          <button onClick={envoyer} className="flex min-h-[40px] items-center gap-2 border border-navy px-4 py-1.5 font-display text-[11.5px] font-extrabold uppercase tracking-wide text-navy transition-colors hover:bg-navy hover:text-white cursor-pointer">
+            {canal === "SMS" ? <IcSms className="h-3.5 w-3.5" /> : <IcMail className="h-3.5 w-3.5" />} Envoyer un code
+          </button>
+        )}
+      </div>
+      {code && (
+        <div className="mt-3 space-y-2.5">
+          <div className="flex items-center justify-between border border-dashed border-royal/50 bg-white px-3 py-2">
+            <span className="font-mono text-[10.5px] uppercase tracking-wide text-ink/50">Passerelle {canal} simulée</span>
+            <code className="font-mono text-lg font-bold tracking-[0.3em] text-royal">{code}</code>
+          </div>
+          <div className={`flex gap-2 ${shake ? "anim-shake" : ""}`}>
+            <input
+              value={saisie}
+              onChange={(e) => setSaisie(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && verifier()}
+              maxLength={6}
+              inputMode="numeric"
+              placeholder="Code à 6 chiffres"
+              className="min-w-0 flex-1 border border-line bg-white px-3 py-2 font-mono text-base tracking-[0.25em] outline-none focus:border-royal"
+            />
+            <button onClick={verifier} className="min-h-[44px] bg-navy px-5 font-display text-[12px] font-extrabold uppercase tracking-wide text-white transition-colors hover:bg-navy2 cursor-pointer">
+              Valider
+            </button>
+          </div>
+          {err && <p className="text-[12px] font-medium text-danger">{err}</p>}
+          <p className="font-mono text-[10px] uppercase tracking-wide text-ink/40">Code à usage unique · validité 5 min · jamais journalisé</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Enrolement({
+  p, agent, log, notify, onDone,
+}: {
+  p: Personne;
+  agent: string;
+  log: (action: string, detail: string, actor: string, role: "AGENT" | "GREFFE" | "ADMIN" | "PPSMJ" | "SYSTÈME") => void;
+  notify: (msg: string, tone?: "ok" | "err" | "info") => void;
+  onDone: () => void;
+}) {
+  const existant = enroleDe(p.id, loadEnrolements());
+  const [docs, setDocs] = useState<DocPjc[]>(() => loadDocs().filter((d) => d.personneId === p.id));
+  const [docType, setDocType] = useState(DOC_TYPES[0]);
+  const [telOk, setTelOk] = useState(!!existant?.telOk);
+  const [mailOk, setMailOk] = useState(!!existant?.mailOk);
+  const [mode, setMode] = useState<"numerique" | "manuscrite">("numerique");
+  const [nomSaisi, setNomSaisi] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [padSig, setPadSig] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const ajouterFichiers = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    Array.from(files).slice(0, 5).forEach((f) => {
+      if (f.size > 800_000) {
+        notify(`« ${f.name} » dépasse 800 Ko — refusé en démonstration`, "err");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const doc: DocPjc = {
+          id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          personneId: p.id,
+          nomFichier: f.name,
+          type: docType,
+          taille: f.size,
+          dataUrl: String(reader.result),
+          uploadePar: agent,
+          dateISO: new Date().toISOString(),
+          empreinte: genHash(f.size % 97),
+        };
+        const next = [...loadDocs(), doc];
+        saveDocs(next);
+        setDocs(next.filter((d) => d.personneId === p.id));
+        log("DOCUMENT_UPLOADE", `« ${f.name} » (${doc.type}) déposé dans l'espace documentaire de ${p.nom} ${p.prenom} (${p.dossier})`, agent, "AGENT");
+        notify(`Document « ${f.name} » téléversé`, "ok");
+      };
+      reader.readAsDataURL(f);
+    });
+    if (fileRef.current) fileRef.current.value = "";
+  };
+
+  const sigFinale =
+    mode === "numerique"
+      ? nomSaisi.trim().length >= 3 && consent
+        ? signatureNumeriqueSvg(p)
+        : null
+      : padSig || null;
+
+  const pret = docs.length > 0 && telOk && mailOk && !!sigFinale;
+
+  const terminer = () => {
+    if (!pret || !sigFinale) return;
+    const next = [
+      ...loadEnrolements().filter((e) => e.personneId !== p.id),
+      {
+        personneId: p.id,
+        telOk,
+        mailOk,
+        sigNumerique: sigFinale,
+        repliManuscrit: mode === "manuscrite",
+        creeLe: new Date().toISOString(),
+      },
+    ];
+    saveEnrolements(next);
+    log(
+      mode === "numerique" ? "SIGNATURE_NUMERIQUE" : "REPLI_MANUSCRIT",
+      mode === "numerique"
+        ? `Première signature numérique de ${p.nom} ${p.prenom} (${p.dossier}) — consentement scellé`
+        : `Signature numérique indisponible — repli sur la signature manuscrite (EX-TER-05) pour ${p.nom} ${p.prenom}`,
+      agent,
+      "AGENT",
+    );
+    log("ENROLEMENT_VALIDE", `Espace documentaire initialisé (${docs.length} document${docs.length > 1 ? "s" : ""}), contacts SMS/e-mail vérifiés`, agent, "AGENT");
+    notify(`Enrôlement de ${p.prenom} ${p.nom} terminé — le pointage peut commencer`, "ok");
+    onDone();
+  };
+
+  const MiniEtape = ({ n, t, ok }: { n: number; t: string; ok: boolean }) => (
+    <li className={`flex items-center gap-2 border px-3 py-2 font-mono text-[10.5px] font-bold uppercase tracking-wide transition-colors ${ok ? "border-ok/50 bg-ok/10 text-ok" : "border-line text-ink/50"}`}>
+      <span className={`flex h-5 w-5 items-center justify-center border text-[10px] ${ok ? "border-ok bg-ok text-white" : "border-line"}`}>
+        {ok ? <IcCheck className="h-3 w-3" /> : n}
+      </span>
+      {t}
+    </li>
+  );
+
+  return (
+    <div className="anim-fade-up space-y-5">
+      <div className="border border-crimson/50 border-l-4 border-l-crimson bg-crimson/5 px-5 py-4">
+        <p className="font-display text-base font-extrabold uppercase text-navy">
+          Première visite — enrôlement de {p.prenom} {p.nom} <span className="font-mono text-[11px] font-semibold normal-case text-crimson">(EX-TER-08 · EX-TER-09)</span>
+        </p>
+        <p className="mt-1 text-[13px] leading-relaxed text-ink/75">
+          Avant tout pointage : téléversez les documents du contrôle judiciaire dans l'espace documentaire de la personne, faites
+          vérifier son téléphone et son e-mail par code, puis recueillez sa <strong>première signature numérique</strong> — en cas
+          d'échec, repli sur la signature manuscrite (EX-TER-05).
+        </p>
+      </div>
+
+      <ul className="grid gap-2 sm:grid-cols-3">
+        <MiniEtape n={1} t="Documents" ok={docs.length > 0} />
+        <MiniEtape n={2} t="Contacts vérifiés" ok={telOk && mailOk} />
+        <MiniEtape n={3} t="Signature" ok={!!sigFinale} />
+      </ul>
+
+      {/* 1 — documents */}
+      <section className="border border-line">
+        <header className="flex items-center justify-between border-b border-line bg-paper/60 px-4 py-3">
+          <h4 className="font-display text-[13px] font-extrabold uppercase text-navy">1 · Espace documentaire</h4>
+          <Chip tone={docs.length ? "ok" : "ink"}>{docs.length} document{docs.length > 1 ? "s" : ""}</Chip>
+        </header>
+        <div className="space-y-3 p-4">
+          <div className="flex flex-wrap items-end gap-2.5">
+            <label className="block min-w-[220px] flex-1">
+              <span className="mb-1 block font-mono text-[9.5px] font-bold uppercase tracking-[0.14em] text-ink/50">Type de pièce</span>
+              <select value={docType} onChange={(e) => setDocType(e.target.value)} className="w-full border border-line bg-white px-3 py-2.5 text-sm text-navy outline-none focus:border-royal cursor-pointer">
+                {DOC_TYPES.map((t) => <option key={t}>{t}</option>)}
+              </select>
+            </label>
+            <input ref={fileRef} type="file" multiple className="hidden" onChange={(e) => ajouterFichiers(e.target.files)} />
+            <button
+              onClick={() => fileRef.current?.click()}
+              className="flex min-h-[44px] items-center gap-2 bg-navy px-5 py-2.5 font-display text-[12px] font-extrabold uppercase tracking-wide text-white transition-all hover:bg-navy2 active:scale-[0.98] cursor-pointer"
+            >
+              <IcFile className="h-4 w-4" /> Téléverser les documents
+            </button>
+          </div>
+          {docs.length === 0 ? (
+            <p className="border border-dashed border-line px-4 py-5 text-center text-[12.5px] text-ink/45">
+              Aucun document — déposez au minimum l'ordonnance de contrôle judiciaire (PDF, JPG ou PNG, ≤ 800 Ko en démo).
+            </p>
+          ) : (
+            <ul className="divide-y divide-line border border-line">
+              {docs.map((d) => (
+                <li key={d.id} className="flex flex-wrap items-center gap-3 px-3.5 py-2.5">
+                  <span className="flex h-9 w-9 items-center justify-center bg-royal/10"><IcFile className="h-4 w-4 text-royal" /></span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-semibold text-navy">{d.nomFichier}</p>
+                    <p className="font-mono text-[10.5px] text-ink/50">{d.type} · {fmtTaille(d.taille)} · {fmtDateTime(d.dateISO)} · {d.uploadePar}</p>
+                  </div>
+                  <Chip tone="royal">empreinte {d.empreinte.slice(0, 8)}…</Chip>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+
+      {/* 2 — contacts */}
+      <section className="border border-line">
+        <header className="flex items-center justify-between border-b border-line bg-paper/60 px-4 py-3">
+          <h4 className="font-display text-[13px] font-extrabold uppercase text-navy">2 · Validation des contacts</h4>
+          <Chip tone={telOk && mailOk ? "ok" : "ink"}>{[telOk, mailOk].filter(Boolean).length}/2 vérifiés</Chip>
+        </header>
+        <div className="space-y-3 p-4">
+          <ContactVerif label="Téléphone mobile" dest={maskTel(p.tel)} canal="SMS" dejaOk={telOk} onOk={() => setTelOk(true)} />
+          <ContactVerif label="Adresse e-mail" dest={maskMail(p.email)} canal="MAIL" dejaOk={mailOk} onOk={() => setMailOk(true)} />
+        </div>
+      </section>
+
+      {/* 3 — signature */}
+      <section className="border border-line">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper/60 px-4 py-3">
+          <h4 className="font-display text-[13px] font-extrabold uppercase text-navy">3 · Première signature</h4>
+          <div className="flex border border-line">
+            {(["numerique", "manuscrite"] as const).map((m) => (
+              <button
+                key={m}
+                onClick={() => setMode(m)}
+                className={`px-3.5 py-2 font-mono text-[10.5px] font-bold uppercase tracking-wide transition-colors cursor-pointer ${
+                  mode === m ? "bg-navy text-white" : "text-ink/55 hover:text-navy"
+                }`}
+              >
+                {m === "numerique" ? "Signature numérique" : "Repli manuscrit"}
+              </button>
+            ))}
+          </div>
+        </header>
+        <div className="p-4">
+          {mode === "numerique" ? (
+            <div className="space-y-3">
+              <p className="text-[13px] text-ink/70">
+                La personne saisit son <strong>nom en toutes lettres</strong> et consent à la signature électronique — l'empreinte est
+                scellée au journal d'audit.
+              </p>
+              <input
+                value={nomSaisi}
+                onChange={(e) => setNomSaisi(e.target.value)}
+                placeholder={`${p.prenom} ${p.nom}`}
+                className="w-full border border-line bg-white px-3.5 py-3 font-display text-lg text-navy outline-none transition-colors placeholder:text-ink/25 focus:border-royal"
+              />
+              <label className="flex cursor-pointer items-start gap-2.5 text-[12.5px] text-ink/75">
+                <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[#177245]" />
+                Je soussigné(e) {p.prenom} {p.nom} consens à signer électroniquement le présent enrôlement (démonstration — art. 25 eIDAS).
+              </label>
+              {sigFinale && (
+                <div className="anim-fade-up border border-line bg-white p-3">
+                  <img src={sigFinale} alt="Signature numérique" className="h-24" />
+                </div>
+              )}
+              <button
+                onClick={() => setMode("manuscrite")}
+                className="flex min-h-[40px] items-center gap-2 border border-warn/50 bg-warn/5 px-4 py-2 text-[12px] font-semibold text-warn transition-colors hover:bg-warn/10 cursor-pointer"
+              >
+                <IcAlert className="h-4 w-4" /> La signature numérique ne fonctionne pas → passer à la signature manuscrite (EX-TER-05)
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-[13px] text-ink/70">
+                <strong>Repli EX-TER-05</strong> — signature numérique indisponible : la personne signe manuellement sur la surface
+                tactile. Le motif du repli est inscrit au journal d'audit.
+              </p>
+              <SignaturePad onCapture={setPadSig} />
+            </div>
+          )}
+        </div>
+      </section>
+
+      <button
+        onClick={terminer}
+        disabled={!pret}
+        className="flex min-h-[48px] w-full items-center justify-center gap-2.5 bg-crimson px-6 py-3 font-display text-sm font-extrabold uppercase tracking-wide text-white transition-all enabled:hover:bg-danger enabled:active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+      >
+        <IcShield className="h-4.5 w-4.5" />
+        Terminer l'enrôlement et ouvrir le pointage
+      </button>
+      {!pret && (
+        <p className="text-center font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink/40">
+          Requis : au moins 1 document · téléphone vérifié · e-mail vérifié · signature recueillie
+        </p>
+      )}
     </div>
   );
 }

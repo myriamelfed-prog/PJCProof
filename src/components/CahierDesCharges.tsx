@@ -423,6 +423,8 @@ export default function CahierDesCharges() {
                     ["EX-TER-05", <>Recueil de la <strong>signature manuscrite</strong> sur surface tactile, avec effacement et reprise avant validation.</>, "P0"],
                     ["EX-TER-06", <>Délivrance d'un <strong>récépissé horodaté</strong> (référence, agent, lieu, empreinte, signature) — imprimable.</>, "P0"],
                     ["EX-TER-07", <><strong>Mode dégradé</strong> : en cas de perte réseau, le pointage est capté localement puis scellé à la resynchronisation.</>, "P1"],
+                    ["EX-TER-08", <>Lors de la <strong>première visite</strong> : l'agent <strong>téléverse les documents</strong> du contrôle judiciaire (ordonnance, pièces) dans l'espace documentaire de la personne, et fait <strong>vérifier son e-mail et son téléphone</strong> par codes OTP avant tout pointage.</>, "P0"],
+                    ["EX-TER-09", <>Recueil d'une <strong>première signature numérique</strong> (nom en toutes lettres + consentement scellé) ; en cas d'échec, <strong>repli sur la signature manuscrite</strong> EX-TER-05, le motif étant inscrit à l'audit.</>, "P0"],
                   ]}
                 />
               </div>
@@ -456,6 +458,14 @@ export default function CahierDesCharges() {
 
           {/* 05 */}
           <Sec id="s05" n="05" title="Parcours type d'un pointage">
+            <Callout title="Première visite — enrôlement préalable (EX-TER-08 · EX-TER-09)" tone="royal">
+              Avant son tout premier pointage, la personne passe par une phase d'<strong>enrôlement</strong> : l'agent téléverse les
+              documents du contrôle judiciaire (ordonnance, pièces d'identité) dans son espace documentaire, fait{" "}
+              <strong>vérifier son téléphone et son e-mail</strong> par codes OTP, puis recueille une <strong>première signature
+              numérique</strong> (nom en toutes lettres + consentement). Si la signature numérique échoue, on bascule sur la{" "}
+              <strong>signature manuscrite</strong> (EX-TER-05). Ce n'est qu'une fois cet enrôlement validé que le parcours ci-dessous
+              devient accessible.
+            </Callout>
             <ol className="relative space-y-0 border-l-2 border-line pl-0 ml-2.5">
               {[
                 ["Présentation", "La personne contrôlée se présente au commissariat ou à la brigade désignée, munie d'une pièce d'identité."],

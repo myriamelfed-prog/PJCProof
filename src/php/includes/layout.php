@@ -9,6 +9,7 @@ function pjc_head(string $title, string $active = ''): void
     $links  = [];
     if (in_array($profil, ['agent', 'admin'], true)) {
         $links['pointage.php'] = ['Terminal de pointage', 'pointage'];
+        $links['upload.php'] = ['Espace documentaire', 'upload'];
     }
     if (in_array($profil, ['greffe', 'admin'], true)) {
         $links['greffe.php'] = ['Portail greffe', 'greffe'];

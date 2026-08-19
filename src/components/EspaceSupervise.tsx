@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  countdown, dernierPointage, echeancesMois, fmtDate, fmtDateTime, fmtHeure, initials, isSameDay,
-  maskMail, maskTel, prochainesEcheances, prochainPointage, statutDe,
+  countdown, dernierPointage, echeancesMois, enroleDe, fmtDate, fmtDateTime, fmtHeure, fmtTaille, initials, isSameDay,
+  loadDocs, loadEnrolements, maskMail, maskTel, prochainesEcheances, prochainPointage, statutDe,
   type Canal, type Personne, type Pointage,
 } from "../data";
 import type { AuditRole } from "../audit";
@@ -41,6 +41,10 @@ export default function EspaceSupervise({ records, personnes, log, notify }: Pro
     .filter((r) => r.personneId === p.id)
     .sort((a, b) => b.dateISO.localeCompare(a.dateISO));
   const last = dernierPointage(p, records);
+
+  /* espace documentaire + enrôlement (EX-TER-08/09) */
+  const docs = loadDocs().filter((d) => d.personneId === p.id);
+  const enr = enroleDe(p.id, loadEnrolements());
 
   /* calendrier */
   const echeances = echeancesMois(p, records, mois.y, mois.m);
@@ -264,6 +268,56 @@ export default function EspaceSupervise({ records, personnes, log, notify }: Pro
             )}
           </div>
         </div>
+      </div>
+
+      {/* espace documentaire (EX-TER-08) */}
+      <div className="mt-6 border border-line bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
+          <h3 className="font-display text-base font-extrabold uppercase text-navy">Mes documents</h3>
+          <div className="flex flex-wrap gap-2">
+            <Chip tone={enr?.telOk ? "ok" : "ink"}><IcSms className="h-3 w-3" /> Téléphone {enr?.telOk ? "vérifié" : "non vérifié"}</Chip>
+            <Chip tone={enr?.mailOk ? "ok" : "ink"}><IcMail className="h-3 w-3" /> E-mail {enr?.mailOk ? "vérifié" : "non vérifié"}</Chip>
+            {enr?.sigNumerique && (
+              <Chip tone={enr.repliManuscrit ? "warn" : "royal"}>
+                <IcCheck className="h-3 w-3" /> Signature {enr.repliManuscrit ? "manuscrite (repli)" : "numérique"}
+              </Chip>
+            )}
+          </div>
+        </div>
+        {docs.length ? (
+          <ul>
+            {docs.map((d, i) => (
+              <li key={d.id} className={`flex flex-wrap items-center gap-x-5 gap-y-1.5 px-5 py-3.5 transition-colors hover:bg-royal/[0.04] ${i !== docs.length - 1 ? "border-b border-line" : ""}`}>
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center bg-royal/10"><IcCalendar className="h-4.5 w-4.5 text-royal" /></span>
+                <div className="min-w-[200px] flex-1">
+                  <p className="text-sm font-semibold text-navy">{d.nomFichier}</p>
+                  <p className="font-mono text-[10.5px] text-ink/50">{d.type} · {fmtTaille(d.taille)} · déposé le {fmtDateTime(d.dateISO)} par {d.uploadePar}</p>
+                </div>
+                <span className="font-mono text-[10.5px] text-ink/40">empreinte {d.empreinte.slice(0, 10)}…</span>
+                <a
+                  href={d.dataUrl}
+                  download={d.nomFichier}
+                  onClick={() => log("DOCUMENT_TELECHARGE", `« ${d.nomFichier} » téléchargé depuis l'espace supervisé (${p.dossier})`, `${p.prenom} ${p.nom}`, "PPSMJ")}
+                  className="flex items-center gap-1.5 border border-line px-3 py-2 font-mono text-[10.5px] font-bold uppercase tracking-wide text-navy transition-colors hover:border-royal hover:text-royal"
+                >
+                  <IcPrinter className="h-3.5 w-3.5" /> Télécharger
+                </a>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="px-5 py-8 text-center text-sm text-ink/50">
+            Aucun document dans votre espace. {enr ? "" : "Votre première visite au poste de pointage permettra à l'agent d'y déposer l'ordonnance de contrôle judiciaire (EX-TER-08)."}
+          </p>
+        )}
+        {enr?.sigNumerique && (
+          <div className="border-t border-line px-5 py-4">
+            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink/45">Votre signature enregistrée lors de la première visite</p>
+            <div className="mt-2 inline-block border border-line bg-white p-2.5">
+              <img src={enr.sigNumerique} alt="Signature enregistrée" className="h-14" />
+            </div>
+          </div>
+        )}
       </div>
 
       {/* historique */}

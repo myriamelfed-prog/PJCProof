@@ -451,3 +451,121 @@ export function maskMail(e: string): string {
   const [u, d] = e.split("@");
   return `${u.slice(0, 2)}•••••@${d}`;
 }
+
+export function fmtTaille(n: number): string {
+  return n >= 1_048_576 ? `${(n / 1_048_576).toFixed(1)} Mo` : `${Math.max(1, Math.round(n / 1024))} Ko`;
+}
+
+/* --------------- espace documentaire (EX-TER-08) ---------------- */
+
+export interface DocPjc {
+  id: string;
+  personneId: string;
+  nomFichier: string;
+  type: string;
+  taille: number;
+  dataUrl: string;
+  uploadePar: string;
+  dateISO: string;
+  empreinte: string;
+}
+
+export const DOC_TYPES = [
+  "Ordonnance de contrôle judiciaire",
+  "Pièce d'identité",
+  "Justificatif de domicile",
+  "Notification de droits",
+  "Autre pièce de procédure",
+];
+
+function docPlaceholderSvg(titre: string, dossier: string): string {
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='420' height='560' viewBox='0 0 420 560'><rect width='420' height='560' fill='%23f4f6f9'/><rect x='24' y='24' width='372' height='512' fill='%23ffffff' stroke='%23d5dde6'/><rect x='24' y='24' width='372' height='10' fill='%230d2440'/><text x='48' y='86' font-family='Georgia,serif' font-size='17' font-weight='bold' fill='%230d2440'>TRIBUNAL JUDICIAIRE DE BORDEAUX</text><text x='48' y='112' font-family='Georgia,serif' font-size='12' fill='%2351617a'>${titre}</text><text x='48' y='140' font-family='monospace' font-size='11' fill='%23c42b2b'>${dossier}</text><g stroke='%23d5dde6' stroke-width='2'>${[190, 214, 238, 262, 286, 310, 334, 358, 382, 406].map((y) => `<line x1='48' y1='${y}' x2='372' y2='${y}'/>`).join("")}</g><circle cx='330' cy='470' r='34' fill='none' stroke='%23c42b2b' stroke-width='3' opacity='0.7'/><text x='330' y='476' text-anchor='middle' font-family='Georgia,serif' font-size='12' font-weight='bold' fill='%23c42b2b'>TJ</text></svg>`;
+  return `data:image/svg+xml;utf8,${svg.replace(/\n/g, "")}`;
+}
+
+function seedDocs(): DocPjc[] {
+  return [
+    {
+      id: "doc-s1",
+      personneId: "p1",
+      nomFichier: "ordonnance-cj-01431.pdf",
+      type: DOC_TYPES[0],
+      taille: 248_320,
+      dataUrl: docPlaceholderSvg("Ordonnance de placement sous contrôle judiciaire", "CJ-2025-01431"),
+      uploadePar: "Brig. A. MERCIER",
+      dateISO: isoAgo(21, 9, 40),
+      empreinte: genHash(21),
+    },
+    {
+      id: "doc-s2",
+      personneId: "p2",
+      nomFichier: "ordonnance-cj-01392.pdf",
+      type: DOC_TYPES[0],
+      taille: 231_004,
+      dataUrl: docPlaceholderSvg("Ordonnance de placement sous contrôle judiciaire", "CJ-2025-01392"),
+      uploadePar: "GAV. L. FONTAINE",
+      dateISO: isoAgo(18, 10, 12),
+      empreinte: genHash(22),
+    },
+    {
+      id: "doc-s3",
+      personneId: "p2",
+      nomFichier: "justificatif-domicile.jpg",
+      type: DOC_TYPES[2],
+      taille: 118_550,
+      dataUrl: docPlaceholderSvg("Justificatif de domicile", "CJ-2025-01392"),
+      uploadePar: "GAV. L. FONTAINE",
+      dateISO: isoAgo(18, 10, 20),
+      empreinte: genHash(23),
+    },
+  ];
+}
+
+export function loadDocs(): DocPjc[] {
+  return load<DocPjc[]>("pjc-docs-v1", seedDocs);
+}
+export function saveDocs(list: DocPjc[]): void {
+  save("pjc-docs-v1", list);
+}
+
+/* ------------------- enrôlement (EX-TER-08/09) ------------------- */
+
+export interface Enrolement {
+  personneId: string;
+  telOk: boolean;
+  mailOk: boolean;
+  sigNumerique: string | null; // dataURL de la signature (numérique ou repli manuscrit)
+  repliManuscrit: boolean;
+  creeLe: string;
+}
+
+export function signatureNumeriqueSvg(p: Personne): string {
+  const ts = new Date().toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" });
+  const ref = `eIDAS-${genHash(p.id.length * 3).slice(0, 12).toUpperCase()}`;
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='560' height='180' viewBox='0 0 560 180'><rect width='560' height='180' fill='%23ffffff' stroke='%23d5dde6'/><text x='36' y='64' font-family='Segoe Script, Brush Script MT, cursive' font-size='34' fill='%23123757'>${p.prenom} ${p.nom}</text><line x1='36' y1='82' x2='330' y2='82' stroke='%23123757' stroke-width='1.4'/><text x='36' y='108' font-family='monospace' font-size='12' fill='%2351617a'>Signé électroniquement — consentement scellé</text><text x='36' y='128' font-family='monospace' font-size='12' fill='%2351617a'>${p.dossier} · ${ts}</text><rect x='368' y='96' width='160' height='52' fill='none' stroke='%230d2440' stroke-width='2'/><text x='448' y='118' text-anchor='middle' font-family='monospace' font-size='11' font-weight='bold' fill='%230d2440'>SIGNATURE NUMÉRIQUE</text><text x='448' y='136' text-anchor='middle' font-family='monospace' font-size='10' fill='%23c42b2b'>${ref}</text></svg>`;
+  return `data:image/svg+xml;utf8,${svg.replace(/\n/g, "")}`;
+}
+
+function seedEnrolements(): Enrolement[] {
+  return [
+    {
+      personneId: "p2",
+      telOk: true,
+      mailOk: true,
+      sigNumerique: signatureNumeriqueSvg(PERSONNES[1]),
+      repliManuscrit: false,
+      creeLe: isoAgo(18, 10, 30),
+    },
+    { personneId: "p1", telOk: true, mailOk: true, sigNumerique: null, repliManuscrit: false, creeLe: isoAgo(21, 10, 5) },
+  ];
+}
+
+export function loadEnrolements(): Enrolement[] {
+  return load<Enrolement[]>("pjc-enrolements-v1", seedEnrolements);
+}
+export function saveEnrolements(list: Enrolement[]): void {
+  save("pjc-enrolements-v1", list);
+}
+export function enroleDe(pid: string, list: Enrolement[]): Enrolement | undefined {
+  return list.find((e) => e.personneId === pid);
+}
