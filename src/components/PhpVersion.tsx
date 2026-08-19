@@ -9,14 +9,14 @@ const STEPS = [
   {
     n: "01",
     t: "Récupérer le pack",
-    d: "Téléchargez pjc-demo-php.zip ci-contre, décompressez-le. 18 fichiers, zéro dépendance externe (PHP 8 + MySQL suffisent).",
-    code: "pjc/\n├── install.php   ← l'installateur\n├── pointage.php · greffe.php · espace.php · admin.php\n├── api.php · index.php · update.php · rollback.php\n├── includes/ · assets/ · migrations/ · Dockerfile",
+    d: "Téléchargez pjc-1.2.0-complet.zip, supprimez l'ancienne version puis décompressez. La BDD MySQL (database/pjc-1.2.0.sql) est incluse — zéro dépendance externe.",
+    code: "pjc-1.2.0/\n├── database/pjc-1.2.0.sql ← la BDD MySQL\n├── install.php · update.php · rollback.php\n├── pointage.php · greffe.php · espace.php · admin.php · upload.php\n├── api.php · index.php · includes/ · assets/",
   },
   {
     n: "02",
     t: "Servir & installer",
-    d: "XAMPP/WAMP : copiez le dossier dans htdocs/, ouvrez install.php, cliquez « Installer ». Docker : la base MySQL et le schéma suivent automatiquement.",
-    code: "# XAMPP → http://localhost/pjc/install.php\n# Docker\ndocker compose up -d --build\n# → http://localhost:8080/install.php",
+    d: "XAMPP/WAMP : copiez le dossier dans htdocs/, ouvrez install.php, cliquez « Installer ». Ou importez database/pjc-1.2.0.sql dans phpMyAdmin. Docker : tout suit automatiquement.",
+    code: "# XAMPP → http://localhost/pjc/install.php\n# BDD seule → phpMyAdmin → Importer → pjc-1.2.0.sql\n# Docker → docker compose up -d --build",
   },
   {
     n: "03",
@@ -145,35 +145,338 @@ async function buildPatchBlob(): Promise<{ blob: Blob; fichiers: string[] }> {
   return { blob, fichiers: ["update.manifest.json", ...Object.keys(files)] };
 }
 
+/* ==================== pack complet v1.2.0 (remplace tout) ==================== */
+
+const VERSION_120_COMPLET = `<?php
+/* ================================================================
+   PJC — marqueur de version
+   Ce fichier est remplacé automatiquement par les paquets de
+   mise à jour (update.php). Ne pas modifier à la main.
+   ================================================================ */
+define('PJC_VERSION', '1.2.0');
+define('PJC_VERSION_DATE', '2026-03-10');
+`;
+
+const INSTRUCTIONS_120 = `================================================================
+ PJC 1.2.0 — PACK COMPLET INSTALLABLE (PHP 8 / MySQL / HTML / CSS)
+================================================================
+
+MISE À NIVEAU DEPUIS UNE ANCIENNE VERSION
+  1. Sauvegardez si besoin votre base (export phpMyAdmin) et le
+     dossier uploads/ de l'ancienne installation.
+  2. SUPPRIMEZ l'ancien dossier « pjc » de htdocs/ (XAMPP) ou www/.
+  3. Décompressez pjc-1.2.0-complet.zip à la place.
+  4. Deux options :
+     A) Automatique (recommandé) : http://localhost/pjc/install.php
+        → crée la base pjc_demo, le schéma v1.2.0 complet,
+          les données de démo et config.inc.php.
+     B) Base seule : importez database/pjc-1.2.0.sql dans
+        phpMyAdmin (ou mysql CLI), puis copiez le modèle de
+        config.inc.php décrit dans lisez-moi.txt.
+  5. Connectez-vous sur http://localhost/pjc/ — mot de passe
+     commun de démonstration : pjc2026
+
+CONTENU SPÉCIFIQUE v1.2.0
+  · database/pjc-1.2.0.sql — BDD MySQL complète, importable
+    directement (10 tables + données de démonstration)
+  · upload.php — espace documentaire (EX-TER-08)
+  · update.php / rollback.php — mises à jour par paquet
+  · migrations 001 et 002 déjà marquées appliquées
+
+COMPTES : agent / greffe / supervise / admin — mot de passe pjc2026
+Docker : docker compose up -d --build → http://localhost:8080/install.php
+⚠ Supprimer install.php et update.php en environnement réel.
+================================================================
+`;
+
+/** Dump SQL complet v1.2.0 — dates et empreintes calculées à la génération. */
+function buildFullSql(): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const dAgo = (days: number, hm: string) => {
+    const d = new Date();
+    d.setDate(d.getDate() - days);
+    const [h, m] = hm.split(":").map(Number);
+    d.setHours(h, m, (days * 7) % 60, 0);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  };
+  const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/'/g, "''");
+  const sigSvg = (i: number) => {
+    const paths = [
+      "M18 74 C 42 18, 66 96, 96 52 S 150 16, 176 56 S 226 84, 252 44 M200 70 q 30 -26 62 -6",
+      "M16 60 C 50 90, 70 24, 104 50 S 148 86, 182 44 S 232 30, 258 62 M60 76 q 70 18 150 2",
+      "M20 52 C 44 20, 62 92, 92 60 S 128 22, 156 58 S 210 88, 250 40 M150 74 q 52 -30 104 -8",
+    ];
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='280' height='100' viewBox='0 0 280 100'><path d='${paths[i % 3]}' fill='none' stroke='%23123757' stroke-width='3.4' stroke-linecap='round'/></svg>`;
+    return `data:image/svg+xml;utf8,${svg}`;
+  };
+
+  const genese = "0".repeat(64);
+  const now = dAgo(0, "08:58");
+  const details = "Initialisation de la base — pack complet PJC 1.2.0 (schéma v2, données de démonstration)";
+
+  const agents: [string, string, string, string, number, string | null][] = [
+    ["BRIG-0412", "A. MERCIER", "Brigadier", "Commissariat central de Bordeaux", 1, "12/01/2026"],
+    ["GAV-0451", "L. FONTAINE", "GAV", "Commissariat central de Bordeaux", 1, null],
+    ["ADJ-0233", "S. KACI", "Adjudant", "Brigade de gendarmerie de Libourne", 1, null],
+    ["GPX-0987", "C. VERDIER", "Gardien de la paix", "Commissariat de Mérignac", 0, null],
+  ];
+
+  const pers: [string, string, string, string, string, string, number, string, string, string][] = [
+    ["BENALI", "Karim", "14/03/1991", "CJ-2025-01431", "Mme LAVIGNE — JLD, TJ Bordeaux", "Hebdomadaire · lundi", 7, "06 42 18 77 09", "k.benali91@messagerie.fr",
+      "Pointage hebdomadaire — lundi, 09h00 à 18h00|Interdiction de paraître sur la commune de Mérignac|Interdiction d'entrer en contact avec les parties civiles"],
+    ["MARCHAND", "Sophie", "02/11/1985", "CJ-2025-01392", "M. PEYRAT — JLD, TJ Bordeaux", "Hebdomadaire · jeudi", 7, "07 81 55 20 41", "s.marchand@boitemail.fr",
+      "Pointage hebdomadaire — jeudi, 09h00 à 18h00|Obligation de soins — justificatif mensuel au greffe"],
+    ["DUVAL", "Tony", "27/06/1994", "CJ-2024-00877", "Mme LAVIGNE — JLD, TJ Bordeaux", "Bi-hebdomadaire · mar. & ven.", 3, "06 09 74 31 58", "tony.duval@messagerie.fr",
+      "Pointage deux fois par semaine — mardi et vendredi|Interdiction de détenir une arme|Interdiction de sortie du département de la Gironde"],
+    ["EL FASSI", "Nadia", "19/09/1988", "CJ-2025-01510", "M. ROUANET — JLD, TJ Bordeaux", "Hebdomadaire · mercredi", 7, "07 45 02 88 63", "n.elfassi@boitemail.fr",
+      "Pointage hebdomadaire — mercredi, 09h00 à 18h00|Interdiction d'exercer l'activité de commerce ambulant"],
+    ["ROUX", "Julien", "05/01/1999", "CJ-2026-00064", "M. PEYRAT — JLD, TJ Bordeaux", "Hebdomadaire · samedi", 7, "06 77 30 12 95", "j.roux99@messagerie.fr",
+      "Pointage hebdomadaire — samedi, 09h00 à 18h00|Interdiction de conduire tout véhicule à moteur|Interdiction de contact avec M. B. et consorts"],
+    ["DIALLO", "Awa", "30/04/1992", "CJ-2025-01118", "Mme LAVIGNE — JLD, TJ Bordeaux", "Bimensuel · 1er & 15", 14, "07 12 66 40 27", "awa.diallo@boitemail.fr",
+      "Pointage bimensuel — les 1er et 15 du mois|Obligation de pointer avant tout déplacement professionnel"],
+  ];
+
+  const pts: [number, number, string, string, string, string, number][] = [
+    [1, 7, "09:12", "Brig. A. MERCIER", "Commissariat central de Bordeaux", "SMS", 0],
+    [1, 14, "10:04", "GAV. L. FONTAINE", "Commissariat central de Bordeaux", "MAIL", 0],
+    [2, 5, "11:31", "Brig. A. MERCIER", "Commissariat central de Bordeaux", "SMS", 1],
+    [2, 12, "09:47", "Adj. S. KACI", "Commissariat de Mérignac", "SMS", 1],
+    [3, 12, "15:22", "GAV. L. FONTAINE", "Brigade de gendarmerie de Libourne", "MAIL", 2],
+    [3, 15, "09:08", "Brig. A. MERCIER", "Commissariat central de Bordeaux", "SMS", 2],
+    [3, 19, "16:40", "Adj. S. KACI", "Commissariat central de Bordeaux", "SMS", 2],
+    [4, 2, "10:15", "Brig. A. MERCIER", "Commissariat de Mérignac", "SMS", 0],
+    [4, 9, "09:55", "GAV. L. FONTAINE", "Commissariat central de Bordeaux", "MAIL", 0],
+    [6, 9, "14:03", "Adj. S. KACI", "Brigade de gendarmerie de Libourne", "SMS", 1],
+    [6, 23, "10:26", "Brig. A. MERCIER", "Commissariat central de Bordeaux", "SMS", 1],
+    [1, 1, "09:05", "Brig. A. MERCIER", "Commissariat central de Bordeaux", "SMS", 0],
+  ];
+
+  const year = new Date().getFullYear();
+  const ptRows = pts.map(([pid, days, hm, ag, lieu, canal, sig], i) => {
+    const ref = `PJC-${year}-${String(561 + i).padStart(6, "0")}`;
+    const date = dAgo(days, hm);
+    const hash = sha256Pure(`${ref}${date}${ag}${lieu}${pid}`);
+    return `(${i + 1}, '${ref}', ${pid}, '${esc(ag)}', '${esc(lieu)}', '${canal}', '${date}', '${hash}', '${esc(sigSvg(sig))}', 'Validé', 0)`;
+  });
+
+  const sites: [string, string, string, number][] = [
+    ["Commissariat central de Bordeaux", "Commissariat", "TJ Bordeaux", 1],
+    ["Commissariat de Mérignac", "Commissariat", "TJ Bordeaux", 1],
+    ["Brigade de gendarmerie de Libourne", "Brigade", "TJ Libourne", 1],
+    ["Commissariat d'Arcachon", "Commissariat", "TJ Bordeaux", 1],
+    ["Brigade de gendarmerie de Langon", "Brigade", "TJ Bordeaux", 0],
+  ];
+
+  const geneseHash = sha256Pure(`${genese}|${now}|GENESE|${details}`);
+
+  return `-- ================================================================
+-- PJC 1.2.0 — Base MySQL complète (schéma + données de démonstration)
+-- Générée le ${new Date().toLocaleDateString("fr-FR")} — importable via phpMyAdmin ou : mysql -u root -p < pjc-1.2.0.sql
+-- ================================================================
+SET NAMES utf8mb4;
+DROP DATABASE IF EXISTS pjc_demo;
+CREATE DATABASE pjc_demo CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE pjc_demo;
+
+CREATE TABLE agents (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    badge VARCHAR(20) NOT NULL UNIQUE,
+    nom VARCHAR(80) NOT NULL,
+    grade VARCHAR(40) NOT NULL,
+    site VARCHAR(140) NOT NULL,
+    actif TINYINT(1) NOT NULL DEFAULT 1,
+    revue VARCHAR(12) DEFAULT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE personnes (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nom VARCHAR(60) NOT NULL,
+    prenom VARCHAR(60) NOT NULL,
+    naissance VARCHAR(12) NOT NULL,
+    dossier VARCHAR(20) NOT NULL UNIQUE,
+    juge VARCHAR(90) NOT NULL,
+    freq_label VARCHAR(60) NOT NULL,
+    freq_jours INT NOT NULL DEFAULT 7,
+    tel VARCHAR(20) NOT NULL,
+    email VARCHAR(90) NOT NULL,
+    obligations TEXT NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE pointages (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    ref VARCHAR(20) NOT NULL UNIQUE,
+    personne_id INT NOT NULL,
+    agent VARCHAR(60) NOT NULL,
+    lieu VARCHAR(140) NOT NULL,
+    canal VARCHAR(6) NOT NULL,
+    date_iso DATETIME NOT NULL,
+    hash CHAR(64) NOT NULL,
+    signature LONGTEXT NOT NULL,
+    statut VARCHAR(12) NOT NULL DEFAULT 'Validé',
+    hors_ligne TINYINT(1) NOT NULL DEFAULT 0,
+    INDEX idx_pers (personne_id),
+    INDEX idx_date (date_iso)
+) ENGINE=InnoDB;
+
+CREATE TABLE otp_codes (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    personne_id INT NOT NULL,
+    code CHAR(6) NOT NULL,
+    canal VARCHAR(6) NOT NULL,
+    expires_at DATETIME NOT NULL,
+    tentatives INT NOT NULL DEFAULT 0,
+    used TINYINT(1) NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE signalements (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    personne_id INT NOT NULL,
+    motif VARCHAR(255) NOT NULL,
+    cree_par VARCHAR(60) NOT NULL,
+    etat VARCHAR(20) NOT NULL DEFAULT 'En attente',
+    cree_le DATETIME NOT NULL,
+    transmis_le DATETIME DEFAULT NULL,
+    acquitte_le DATETIME DEFAULT NULL,
+    ref_acquit VARCHAR(20) DEFAULT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE audit (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    ts DATETIME NOT NULL,
+    action VARCHAR(40) NOT NULL,
+    details TEXT NOT NULL,
+    acteur VARCHAR(60) NOT NULL,
+    profil VARCHAR(20) NOT NULL,
+    hash_prev CHAR(64) NOT NULL,
+    hash CHAR(64) NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE sites (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nom VARCHAR(140) NOT NULL,
+    type VARCHAR(20) NOT NULL,
+    ressort VARCHAR(60) NOT NULL,
+    actif TINYINT(1) NOT NULL DEFAULT 1
+) ENGINE=InnoDB;
+
+CREATE TABLE habilitations (
+    compte VARCHAR(20) NOT NULL PRIMARY KEY,
+    terminal TINYINT(1) NOT NULL DEFAULT 0,
+    greffe TINYINT(1) NOT NULL DEFAULT 0,
+    export_csv TINYINT(1) NOT NULL DEFAULT 0,
+    signalement TINYINT(1) NOT NULL DEFAULT 0
+) ENGINE=InnoDB;
+
+CREATE TABLE documents (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    personne_id INT NOT NULL,
+    nom_fichier VARCHAR(160) NOT NULL,
+    type VARCHAR(80) NOT NULL,
+    taille INT NOT NULL DEFAULT 0,
+    chemin VARCHAR(220) NOT NULL,
+    empreinte CHAR(64) NOT NULL,
+    uploade_par VARCHAR(60) NOT NULL,
+    date_iso DATETIME NOT NULL,
+    INDEX idx_pers (personne_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE enrolements (
+    personne_id INT NOT NULL PRIMARY KEY,
+    tel_ok TINYINT(1) NOT NULL DEFAULT 0,
+    mail_ok TINYINT(1) NOT NULL DEFAULT 0,
+    sig_type VARCHAR(12) DEFAULT NULL,
+    sig_data LONGTEXT NULL,
+    cree_le DATETIME NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE migrations_appliquees (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nom VARCHAR(140) NOT NULL UNIQUE,
+    version VARCHAR(20) NOT NULL,
+    appliquee_le DATETIME NOT NULL
+) ENGINE=InnoDB;
+
+-- ------------------------- données de démo -------------------------
+
+INSERT INTO agents (badge, nom, grade, site, actif, revue) VALUES
+${agents.map(([b, n, g, s, a, r]) => `('${b}', '${esc(n)}', '${esc(g)}', '${esc(s)}', ${a}, ${r ? `'${r}'` : "NULL"})`).join(",\n")};
+
+INSERT INTO personnes (nom, prenom, naissance, dossier, juge, freq_label, freq_jours, tel, email, obligations) VALUES
+${pers.map((p) => `('${esc(p[0])}', '${esc(p[1])}', '${p[2]}', '${p[3]}', '${esc(p[4])}', '${esc(p[5])}', ${p[6]}, '${p[7]}', '${p[8]}', '${esc(p[9])}')`).join(",\n")};
+
+INSERT INTO pointages (id, ref, personne_id, agent, lieu, canal, date_iso, hash, signature, statut, hors_ligne) VALUES
+${ptRows.join(",\n")};
+
+INSERT INTO signalements (personne_id, motif, cree_par, etat, cree_le) VALUES
+(3, 'Absence de pointage depuis plus de 5 jours (cadence bi-hebdomadaire)', 'Greffe JLD Bordeaux', 'En attente', '${dAgo(2, "10:15")}');
+
+INSERT INTO sites (nom, type, ressort, actif) VALUES
+${sites.map((s) => `('${esc(s[0])}', '${s[1]}', '${s[2]}', ${s[3]})`).join(",\n")};
+
+INSERT INTO habilitations (compte, terminal, greffe, export_csv, signalement) VALUES
+('BRIG-0412', 1, 0, 1, 0), ('GAV-0451', 1, 0, 0, 0), ('ADJ-0233', 1, 0, 1, 0), ('GPX-0987', 0, 0, 0, 0);
+
+-- Migrations 001 (v1.1.0) et 002 (v1.2.0) : déjà incluses dans ce schéma
+INSERT INTO migrations_appliquees (nom, version, appliquee_le) VALUES
+('001_v1.1_note_agent.sql', '1.1.0', NOW()),
+('002_v1.2_documents.sql', '1.2.0', NOW());
+
+-- Bloc genèse du journal d'audit chaîné (hash = sha256(prev|ts|action|details))
+INSERT INTO audit (ts, action, details, acteur, profil, hash_prev, hash) VALUES
+('${now}', 'GENESE', '${esc(details)}', 'installateur', 'system', '${genese}', '${geneseHash}');
+
+-- Fin du dump PJC 1.2.0
+`;
+}
+
+/** Construit le pack COMPLET v1.2.0 — remplace intégralement l'ancienne version. */
+async function buildFullPackBlob(): Promise<{ blob: Blob; fichiers: number }> {
+  const zip = new JSZip();
+  for (const f of PHP_FILES) {
+    zip.file(f.path, f.path === "version.php" ? VERSION_120_COMPLET : f.content);
+  }
+  zip.file("database/pjc-1.2.0.sql", buildFullSql());
+  zip.file("instructions-installation.txt", INSTRUCTIONS_120);
+  const blob = await zip.generateAsync({ type: "blob" });
+  return { blob, fichiers: PHP_FILES.length + 2 };
+}
+
 export default function PhpVersion({ notify }: { notify: Notify }) {
   const [selected, setSelected] = useState<PhpFile>(PHP_FILES[0]);
   const [copied, setCopied] = useState<string | null>(null);
   const [zipping, setZipping] = useState(false);
   const [packaging, setPackaging] = useState(false);
-  const [packUrl, setPackUrl] = useState<string | null>(null);
-  const [packMeta, setPackMeta] = useState<{ fichiers: string[]; ko: number } | null>(null);
+  const [fullPack, setFullPack] = useState<{ url: string; ko: number; fichiers: number } | null>(null);
+  const [patchPack, setPatchPack] = useState<{ url: string; ko: number; fichiers: string[] } | null>(null);
 
-  /* Pré-génération du paquet correctif au montage — le téléchargement est ensuite instantané */
+  /* Pré-génération des deux paquets au montage — le téléchargement est ensuite instantané */
   useEffect(() => {
     let alive = true;
-    let url: string | null = null;
+    const urls: string[] = [];
     (async () => {
       try {
-        const { blob, fichiers } = await buildPatchBlob();
+        const full = await buildFullPackBlob();
+        const patch = await buildPatchBlob();
         if (!alive) return;
-        url = URL.createObjectURL(blob);
-        setPackUrl(url);
-        setPackMeta({ fichiers, ko: Math.max(1, Math.round(blob.size / 1024)) });
+        const fu = URL.createObjectURL(full.blob);
+        const pu = URL.createObjectURL(patch.blob);
+        urls.push(fu, pu);
+        setFullPack({ url: fu, ko: Math.max(1, Math.round(full.blob.size / 1024)), fichiers: full.fichiers });
+        setPatchPack({ url: pu, ko: Math.max(1, Math.round(patch.blob.size / 1024)), fichiers: patch.fichiers });
       } catch {
-        /* la barre de téléchargement reste simplement masquée */
+        /* les boutons de secours restent disponibles */
       }
     })();
     return () => {
       alive = false;
-      if (url) URL.revokeObjectURL(url);
+      urls.forEach((u) => URL.revokeObjectURL(u));
     };
   }, []);
 
+  const telechargerComplet = () => {
+    notify("Pack complet v1.2.0 téléchargé — supprimez l'ancienne version puis décompressez (voir instructions-installation.txt)", "ok");
+  };
   const telechargerPaquet = () => {
     notify("Paquet pjc-maj-1.2.0-upload.zip téléchargé — déposez-le dans update.php, puis « Installer la mise à jour »", "ok");
   };
@@ -247,7 +550,7 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
   };
 
   return (
-    <div className={`mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 ${packUrl ? "pb-32" : ""}`}>
+    <div className={`mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 ${fullPack ? "pb-32" : ""}`}>
       {/* ------------------------- bannière ------------------------- */}
       <div className="rv is-in relative overflow-hidden bg-navy text-white">
         <div className="trico absolute inset-x-0 top-0 h-[5px]" />
@@ -259,7 +562,7 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
           <div className="max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
               <Chip tone="crimson"><IcDatabase className="h-3 w-3" /> Pack de déploiement</Chip>
-              <span className="font-mono text-[11px] text-white/60">PHP 8 · MySQL · HTML/CSS — base v1.0.0 · patch v1.2.0 · {totalLines} lignes · {PHP_FILES.length} fichiers</span>
+              <span className="font-mono text-[11px] text-white/60">PHP 8 · MySQL · HTML/CSS — pack complet v1.2.0 · BDD incluse · {totalLines} lignes · {PHP_FILES.length + 2} fichiers</span>
             </div>
             <h1 className="mt-4 font-display text-4xl font-black uppercase leading-[0.95] tracking-tight sm:text-5xl">
               Version exploitable<br />
@@ -278,30 +581,53 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
             </div>
           </div>
           <div className="shrink-0 space-y-3">
+            {fullPack ? (
+              <a
+                href={fullPack.url}
+                download="pjc-1.2.0-complet.zip"
+                onClick={telechargerComplet}
+                className="group flex w-full flex-col items-center gap-1 border-2 border-flagred bg-flagred px-10 py-5 transition-all hover:bg-danger hover:border-danger active:scale-[0.98]"
+              >
+                <span className="flex items-center gap-3 font-display text-lg font-black uppercase tracking-wide">
+                  <IcDownload className="h-6 w-6 transition-transform group-hover:translate-y-0.5" />
+                  Pack complet v1.2.0
+                </span>
+                <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/80">
+                  pjc-1.2.0-complet.zip · {fullPack.ko} Ko · BDD MySQL incluse · remplace l'ancienne version
+                </span>
+              </a>
+            ) : (
+              <button
+                disabled
+                className="group flex w-full flex-col items-center gap-1 border-2 border-flagred bg-flagred px-10 py-5 opacity-60 cursor-wait"
+              >
+                <span className="flex items-center gap-3 font-display text-lg font-black uppercase tracking-wide">
+                  <IcRefresh className="h-6 w-6 animate-spin" /> Préparation…
+                </span>
+                <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/80">pjc-1.2.0-complet.zip</span>
+              </button>
+            )}
             <button
               onClick={downloadZip}
               disabled={zipping}
-              className="group flex w-full flex-col items-center gap-1 border-2 border-flagred bg-flagred px-10 py-5 transition-all hover:bg-danger hover:border-danger active:scale-[0.98] disabled:opacity-60 cursor-pointer"
+              className="group flex w-full items-center justify-center gap-2 border border-white/25 px-6 py-2 font-mono text-[11px] uppercase tracking-wide text-white/60 transition-colors hover:border-white/50 hover:text-white cursor-pointer"
             >
-              <span className="flex items-center gap-3 font-display text-lg font-black uppercase tracking-wide">
-                <IcDownload className="h-6 w-6 transition-transform group-hover:translate-y-0.5" />
-                {zipping ? "Génération…" : "Télécharger le .zip"}
-              </span>
-              <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/80">pjc-demo-php.zip — installation v1.0.0</span>
+              {zipping ? <IcRefresh className="h-3.5 w-3.5 animate-spin" /> : <IcDownload className="h-3.5 w-3.5" />}
+              Pack de base v1.0.0 (pour tester update.php)
             </button>
-            {packUrl ? (
+            {patchPack ? (
               <a
-                href={packUrl}
+                href={patchPack.url}
                 download="pjc-maj-1.2.0-upload.zip"
                 onClick={telechargerPaquet}
                 className="group flex w-full flex-col items-center gap-1 border-2 border-white/50 bg-white/10 px-10 py-4 transition-all hover:bg-white/20 hover:border-white active:scale-[0.98]"
               >
                 <span className="flex items-center gap-3 font-display text-[15px] font-black uppercase tracking-wide">
                   <IcDownload className="h-5 w-5 transition-transform group-hover:translate-y-0.5" />
-                  Patch correctif v1.2.0 (upload)
+                  Patch correctif v1.2.0 (depuis v1.0.0)
                 </span>
                 <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/70">
-                  pjc-maj-1.2.0-upload.zip · {packMeta?.ko} Ko · prêt — {packMeta?.fichiers.length} fichiers
+                  pjc-maj-1.2.0-upload.zip · {patchPack.ko} Ko · {patchPack.fichiers.length} fichiers → update.php
                 </span>
               </a>
             ) : (
@@ -371,6 +697,7 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
               <li>· Échec en cours d'application → <strong className="text-white">restauration automatique</strong> des fichiers</li>
               <li>· Regret après coup → <code className="font-mono text-[12px]">rollback.php</code> (sauvegardes horodatées)</li>
               <li>· Migrations idempotentes via <code className="font-mono text-[12px]">migrations_appliquees</code></li>
+              <li>· <strong className="text-white">Pack complet v1.2.0</strong> (bouton rouge) = tout d'un coup, déjà en 1.2.0. Le <strong className="text-white">patch</strong> ne sert que si vous partez de la v1.0.0 déjà installée.</li>
             </ul>
           </div>
         </div>
@@ -505,8 +832,8 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
         ⚠ Supprimer install.php et update.php après usage en environnement réel — pack fourni pour démonstration, données fictives
       </p>
 
-      {/* barre de téléchargement fixe — le lien est un vrai <a download>, aucun JS au clic */}
-      {packUrl && (
+      {/* barre de téléchargement fixe — les liens sont de vrais <a download>, aucun JS au clic */}
+      {(fullPack || patchPack) && (
         <div className="no-print fixed inset-x-0 bottom-0 z-40 border-t-2 border-flagred bg-navy text-white shadow-[0_-12px_34px_rgba(12,23,35,0.4)]">
           <div className="trico h-[3px]" />
           <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-4 py-3 sm:px-6 lg:px-8">
@@ -514,22 +841,41 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
               <span className="pulse-dot inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-flagred" />
               <div>
                 <p className="font-display text-[13.5px] font-extrabold uppercase tracking-wide">
-                  Paquet de mise à jour <span className="text-flagred">prêt à installer</span>
+                  Version complète <span className="text-flagred">v1.2.0 prête à installer</span>
                 </p>
                 <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-white/50">
-                  update.manifest.json + {packMeta?.fichiers.length} fichiers · empreintes SHA-256 réelles · {packMeta?.ko} Ko · v1.0.0 → v1.2.0
+                  {fullPack ? `${fullPack.fichiers} fichiers · BDD MySQL (pjc-1.2.0.sql) · ${fullPack.ko} Ko · supprimez l'ancienne version` : "préparation du pack…"}
                 </p>
               </div>
             </div>
-            <a
-              href={packUrl}
-              download="pjc-maj-1.2.0-upload.zip"
-              onClick={telechargerPaquet}
-              className="group flex min-h-[46px] items-center gap-2.5 bg-flagred px-6 py-2.5 font-display text-[13px] font-black uppercase tracking-wide transition-all hover:bg-danger active:scale-[0.98]"
-            >
-              <IcDownload className="h-5 w-5 transition-transform group-hover:translate-y-0.5" />
-              Télécharger le .zip
-            </a>
+            <div className="flex items-center gap-3">
+              {patchPack && (
+                <a
+                  href={patchPack.url}
+                  download="pjc-maj-1.2.0-upload.zip"
+                  onClick={telechargerPaquet}
+                  className="hidden sm:flex min-h-[46px] items-center gap-2 border border-white/30 px-4 py-2.5 font-mono text-[11px] font-bold uppercase tracking-wide text-white/70 transition-colors hover:border-white hover:text-white"
+                  title="Patch v1.2.0 — uniquement si vous avez déjà la v1.0.0 installée"
+                >
+                  <IcRefresh className="h-4 w-4" /> Patch (depuis v1.0.0)
+                </a>
+              )}
+              {fullPack ? (
+                <a
+                  href={fullPack.url}
+                  download="pjc-1.2.0-complet.zip"
+                  onClick={telechargerComplet}
+                  className="group flex min-h-[46px] items-center gap-2.5 bg-flagred px-6 py-2.5 font-display text-[13px] font-black uppercase tracking-wide transition-all hover:bg-danger active:scale-[0.98]"
+                >
+                  <IcDownload className="h-5 w-5 transition-transform group-hover:translate-y-0.5" />
+                  Pack complet v1.2.0
+                </a>
+              ) : (
+                <button disabled className="flex min-h-[46px] items-center gap-2.5 bg-flagred px-6 py-2.5 font-display text-[13px] font-black uppercase tracking-wide opacity-60 cursor-wait">
+                  <IcRefresh className="h-5 w-5 animate-spin" /> Préparation…
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

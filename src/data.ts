@@ -227,7 +227,7 @@ const SCRIBBLES = [
 export function scribble(i: number): string {
   const d = SCRIBBLES[i % SCRIBBLES.length];
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='280' height='100' viewBox='0 0 280 100'><path d='${d}' fill='none' stroke='%23123757' stroke-width='3.4' stroke-linecap='round'/></svg>`;
-  return `image/svg+xml;utf8,${svg.replace(/\n/g, "")}`;
+  return `data:image/svg+xml;utf8,${svg.replace(/\n/g, "")}`;
 }
 
 /* --------------------------- jeu de démo ---------------------------- */
