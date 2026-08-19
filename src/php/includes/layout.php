@@ -85,6 +85,7 @@ function pjc_foot(): void
   <div class="wrap foot-in">
     <span class="foot-brand">PJC — Pointage judiciaire contrôlé</span>
     <span>Art. 138 & 142-7 CPP · pack PHP/MySQL de démonstration — sans valeur légale</span>
+    <span class="mono" style="font-size:10.5px;opacity:.75">v<?= h(current_version()) ?> · <a href="update.php" style="color:inherit">mises à jour</a></span>
   </div>
 </footer>
 </body>

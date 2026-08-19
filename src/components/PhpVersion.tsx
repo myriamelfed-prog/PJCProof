@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import JSZip from "jszip";
 import { PHP_FILES, type PhpFile } from "../PhpBundle";
-import { Chip, IcCheck, IcDatabase, IcDownload, IcFile, IcLink, IcLock, IcScale } from "./ui";
+import { Chip, IcCheck, IcDatabase, IcDownload, IcFile, IcLink, IcLock, IcRefresh, IcScale } from "./ui";
 
 type Notify = (msg: string, tone?: "ok" | "err" | "info") => void;
 
@@ -9,8 +9,8 @@ const STEPS = [
   {
     n: "01",
     t: "Récupérer le pack",
-    d: "Téléchargez pjc-demo-php.zip ci-contre, décompressez-le. 13 fichiers, zéro dépendance externe (PHP 8 + MySQL suffisent).",
-    code: "pjc/\n├── install.php   ← l'installateur\n├── pointage.php · greffe.php · espace.php · admin.php\n├── api.php · index.php\n├── includes/ · assets/ · Dockerfile",
+    d: "Téléchargez pjc-demo-php.zip ci-contre, décompressez-le. 18 fichiers, zéro dépendance externe (PHP 8 + MySQL suffisent).",
+    code: "pjc/\n├── install.php   ← l'installateur\n├── pointage.php · greffe.php · espace.php · admin.php\n├── api.php · index.php · update.php · rollback.php\n├── includes/ · assets/ · migrations/ · Dockerfile",
   },
   {
     n: "02",
@@ -26,6 +26,14 @@ const STEPS = [
   },
 ];
 
+const UPD_FLOW: [string, string, string][] = [
+  ["Composer", "Le paquet .zip contient update.manifest.json (version cible, versions minimales, notes), les fichiers remplaçables et les scripts de migration SQL.", "update.manifest.json\n+ version.php\n+ migrations/001_….sql"],
+  ["Vérifier", "update.php contrôle l'archive, la présence du manifeste, la compatibilité de versions et l'empreinte SHA-256 de chaque fichier — à blanc, sans rien modifier.", "http://…/pjc/update.php\n→ « Vérifier (à blanc) »"],
+  ["Sauvegarder", "Chaque fichier écrasé est copié dans backups/<horodatage>_v1.0.0/ avec un backup_manifest.json, base du rollback.", "backups/\n2026-03-02_10-14-07_v1.0.0/"],
+  ["Migrer", "Les scripts SQL sont appliqués une seule fois, dans l'ordre, et tracés dans la table migrations_appliquees.", "ALTER TABLE pointages\nADD COLUMN note …"],
+  ["Appliquer & auditer", "Les fichiers sont remplacés, version.php bascule sur la cible, l'opération est inscrite au journal d'audit chaîné. En cas d'erreur : restauration automatique.", "MISE_A_JOUR\n1.0.0 → 1.1.0"],
+];
+
 const MATRIX: [string, string, string][] = [
   ["EX-TER-01 → 06", "pointage.php + api.php", "Recherche, obligations, OTP (3 essais / 5 min), signature canvas, scellement SHA-256, récépissé imprimable"],
   ["EX-TER-07", "pointage.php + api.php", "Commutateur « Réseau service », captures « À sceller » en file, bouton Resynchroniser & sceller"],
@@ -36,12 +44,29 @@ const MATRIX: [string, string, string][] = [
   ["EX-ADM-01", "admin.php", "Comptes agents (suspension/réactivation + revue), sites par ressort, matrice d'habilitations"],
   ["EX-ADM-02", "bootstrap.php + admin.php", "Chaîne SHA-256 vérifiable (Vérifier l'intégrité), export JSON, 1 événement par action sensible"],
   ["EX-ADM-03", "admin.php", "Indicateurs globaux et activité par ressort de juridiction"],
+  ["Mises à jour", "update.php · rollback.php · version.php · migrations/", "Paquet auto-installable : vérification d'empreintes, sauvegarde, migrations SQL idempotentes, rollback fichiers"],
 ];
+
+const VERSION_110 = `<?php
+/* ================================================================
+   PJC — marqueur de version
+   Ce fichier est remplacé automatiquement par les paquets de
+   mise à jour (update.php). Ne pas modifier à la main.
+   ================================================================ */
+define('PJC_VERSION', '1.1.0');
+define('PJC_VERSION_DATE', '2026-03-02');
+`;
+
+async function sha256Hex(s: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export default function PhpVersion({ notify }: { notify: Notify }) {
   const [selected, setSelected] = useState<PhpFile>(PHP_FILES[0]);
   const [copied, setCopied] = useState<string | null>(null);
   const [zipping, setZipping] = useState(false);
+  const [packaging, setPackaging] = useState(false);
 
   const lines = useMemo(() => selected.content.split("\n").length, [selected]);
   const totalLines = useMemo(() => PHP_FILES.reduce((a, f) => a + f.content.split("\n").length, 0), []);
@@ -93,6 +118,46 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
     }
   };
 
+  /** Génère un VRAI paquet de mise à jour v1.1.0, installable par update.php */
+  const downloadUpdatePack = async () => {
+    setPackaging(true);
+    try {
+      const mig = PHP_FILES.find((f) => f.path === "migrations/001_v1.1_note_agent.sql");
+      if (!mig) throw new Error("migration introuvable");
+      const manifest = {
+        version: "1.1.0",
+        min_current: "1.0.0",
+        release_date: "2026-03-02",
+        titre: "PJC 1.1.0 — Note d'agent & journal des envois OTP",
+        notes: [
+          "Nouveau champ « note d'agent » sur les pointages",
+          "Table otp_logs — traçabilité des envois (conservation 24 h)",
+          "Champ photo optionnel sur les fiches personnes",
+        ],
+        migrations: ["migrations/001_v1.1_note_agent.sql"],
+        files: {
+          "version.php": await sha256Hex(VERSION_110),
+          "migrations/001_v1.1_note_agent.sql": await sha256Hex(mig.content),
+        } as Record<string, string>,
+      };
+      const zip = new JSZip();
+      zip.file("update.manifest.json", JSON.stringify(manifest, null, 2));
+      zip.file("version.php", VERSION_110);
+      zip.file("migrations/001_v1.1_note_agent.sql", mig.content);
+      const blob = await zip.generateAsync({ type: "blob" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "pjc-maj-1.1.0.zip";
+      a.click();
+      URL.revokeObjectURL(a.href);
+      notify("Paquet pjc-maj-1.1.0.zip prêt — déposez-le dans update.php", "ok");
+    } catch {
+      notify("Génération du paquet impossible", "err");
+    } finally {
+      setPackaging(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
       {/* ------------------------- bannière ------------------------- */}
@@ -106,7 +171,7 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
           <div className="max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
               <Chip tone="crimson"><IcDatabase className="h-3 w-3" /> Pack de déploiement</Chip>
-              <span className="font-mono text-[11px] text-white/60">PHP 8 · MySQL · HTML/CSS — v1.0 · {totalLines} lignes · 13 fichiers</span>
+              <span className="font-mono text-[11px] text-white/60">PHP 8 · MySQL · HTML/CSS — v1.0.0 → 1.1.0 · {totalLines} lignes · {PHP_FILES.length} fichiers</span>
             </div>
             <h1 className="mt-4 font-display text-4xl font-black uppercase leading-[0.95] tracking-tight sm:text-5xl">
               Version exploitable<br />
@@ -115,29 +180,38 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
             <p className="mt-4 max-w-xl text-[14.5px] leading-relaxed text-white/75">
               La même application, en pur <strong className="text-white">PHP procédural + PDO</strong>, auto-installable :{" "}
               <strong className="text-white">install.php</strong> crée la base, le schéma (8 tables), les données de démonstration et la
-              configuration. Compatible XAMPP, WAMP ou <strong className="text-white">Docker</strong> — aucun framework requis.
+              configuration — puis <strong className="text-white">update.php</strong> applique les paquets de mise à jour (empreintes,
+              sauvegardes, migrations SQL, rollback). Compatible XAMPP, WAMP ou <strong className="text-white">Docker</strong>.
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 font-mono text-[11px] uppercase tracking-[0.12em] text-white/55">
               <span className="flex items-center gap-2"><IcLock className="h-3.5 w-3.5 text-flagred" /> Audit chaîné SHA-256 réel</span>
               <span className="flex items-center gap-2"><IcScale className="h-3.5 w-3.5 text-flagred" /> 4 profils · mot de passe pjc2026</span>
-              <span className="flex items-center gap-2"><IcLink className="h-3.5 w-3.5 text-flagred" /> Mêmes exigences EX-TER/GRE/PPS/ADM</span>
+              <span className="flex items-center gap-2"><IcRefresh className="h-3.5 w-3.5 text-flagred" /> Mises à jour par paquet signé</span>
             </div>
           </div>
-          <div className="shrink-0">
+          <div className="shrink-0 space-y-3">
             <button
               onClick={downloadZip}
               disabled={zipping}
-              className="group flex flex-col items-center gap-1 border-2 border-flagred bg-flagred px-10 py-6 transition-all hover:bg-danger hover:border-danger active:scale-[0.98] disabled:opacity-60 cursor-pointer"
+              className="group flex w-full flex-col items-center gap-1 border-2 border-flagred bg-flagred px-10 py-5 transition-all hover:bg-danger hover:border-danger active:scale-[0.98] disabled:opacity-60 cursor-pointer"
             >
               <span className="flex items-center gap-3 font-display text-lg font-black uppercase tracking-wide">
                 <IcDownload className="h-6 w-6 transition-transform group-hover:translate-y-0.5" />
                 {zipping ? "Génération…" : "Télécharger le .zip"}
               </span>
-              <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/80">pjc-demo-php.zip — prêt à installer</span>
+              <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/80">pjc-demo-php.zip — installation v1.0.0</span>
             </button>
-            <p className="mt-3 text-center font-mono text-[10px] uppercase tracking-[0.12em] text-white/40">
-              puis http://localhost/pjc/install.php
-            </p>
+            <button
+              onClick={downloadUpdatePack}
+              disabled={packaging}
+              className="group flex w-full flex-col items-center gap-1 border-2 border-white/40 bg-white/5 px-10 py-4 transition-all hover:bg-white/15 hover:border-white active:scale-[0.98] disabled:opacity-60 cursor-pointer"
+            >
+              <span className="flex items-center gap-3 font-display text-[15px] font-black uppercase tracking-wide">
+                <IcRefresh className="h-5 w-5 transition-transform group-hover:rotate-180 duration-500" />
+                {packaging ? "Empreintes…" : "Paquet de maj v1.1.0"}
+              </span>
+              <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/60">pjc-maj-1.1.0.zip → update.php</span>
+            </button>
           </div>
         </div>
       </div>
@@ -145,7 +219,7 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
       {/* ---------------------- installation en 3 gestes ---------------------- */}
       <div className="mt-6 grid gap-4 md:grid-cols-3">
         {STEPS.map((s, i) => (
-          <div key={s.n} className={`rv is-in border border-line bg-white transition-transform hover:-translate-y-1`} style={{ animationDelay: `${i * 80}ms` }}>
+          <div key={s.n} className="rv is-in border border-line bg-white transition-transform hover:-translate-y-1" style={{ animationDelay: `${i * 80}ms` }}>
             <div className="border-b-2 border-navy px-5 py-3.5">
               <span className="font-mono text-[11px] font-bold text-crimson">{s.n}</span>
               <h3 className="font-display text-[15px] font-extrabold uppercase text-navy">{s.t}</h3>
@@ -158,13 +232,52 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
         ))}
       </div>
 
+      {/* ------------------------- système de mise à jour --------------------- */}
+      <div className="mt-8 rv is-in border border-line bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-crimson px-5 py-3.5">
+          <h2 className="flex items-center gap-2.5 font-display text-lg font-extrabold uppercase text-navy">
+            <IcRefresh className="h-4.5 w-4.5 text-crimson" /> Système de mises à jour — paquets auto-installables
+          </h2>
+          <span className="font-mono text-[11px] text-ink/50">update.php · rollback.php · version.php · migrations/</span>
+        </div>
+        <div className="grid gap-0 lg:grid-cols-[minmax(0,1fr)_360px]">
+          <ol className="relative m-2.5 ml-5 space-y-0 border-l-2 border-line p-0">
+            {UPD_FLOW.map(([t, d, code], i) => (
+              <li key={t} className="group relative pb-5 pl-8 last:pb-1">
+                <span className="absolute -left-[13px] top-0 flex h-6 w-6 items-center justify-center border-2 border-navy bg-white font-mono text-[10.5px] font-bold text-navy transition-colors group-hover:border-crimson group-hover:bg-crimson group-hover:text-white">
+                  {i + 1}
+                </span>
+                <p className="font-display text-[14.5px] font-extrabold uppercase tracking-wide text-navy">{t}</p>
+                <p className="mt-1 max-w-xl text-[13px] leading-relaxed text-ink/75">{d}</p>
+                <pre className="mt-2 inline-block border border-line bg-paper/70 px-3 py-1.5 font-mono text-[10.5px] leading-relaxed text-royal">{code}</pre>
+              </li>
+            ))}
+          </ol>
+          <div className="border-t border-line bg-navy p-5 text-white lg:border-l lg:border-t-0">
+            <p className="font-mono text-[10.5px] font-bold uppercase tracking-[0.16em] text-white/55">Démonstration immédiate</p>
+            <p className="mt-2 text-[13.5px] leading-relaxed text-white/80">
+              Le bouton ci-contre génère un <strong className="text-white">vrai paquet v1.1.0</strong> : manifeste avec{" "}
+              <strong className="text-white">empreintes SHA-256 réelles</strong> (Web Crypto), nouveau <code className="font-mono text-[12px]">version.php</code>{" "}
+              et migration SQL. Déposez-le dans <code className="font-mono text-[12px]">update.php</code> : vérifiez à blanc, puis installez —
+              la base gagne la colonne <code className="font-mono text-[12px]">note</code>, la table <code className="font-mono text-[12px]">otp_logs</code>,
+              et l'opération apparaît dans l'audit.
+            </p>
+            <ul className="mt-4 space-y-1.5 border-t border-white/15 pt-3.5 text-[12.5px] text-white/70">
+              <li>· Échec en cours d'application → <strong className="text-white">restauration automatique</strong> des fichiers</li>
+              <li>· Regret après coup → <code className="font-mono text-[12px]">rollback.php</code> (sauvegardes horodatées)</li>
+              <li>· Migrations idempotentes via <code className="font-mono text-[12px]">migrations_appliquees</code></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
       {/* ------------------------- explorateur de code ------------------------ */}
       <div className="mt-8 rv is-in border border-line bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-navy px-5 py-3.5">
           <h2 className="flex items-center gap-2.5 font-display text-lg font-extrabold uppercase text-navy">
             <IcFile className="h-4.5 w-4.5 text-crimson" /> Contenu du pack — code source complet
           </h2>
-          <span className="font-mono text-[11px] text-ink/50">13 fichiers · aucune dépendance · PDO préparé partout</span>
+          <span className="font-mono text-[11px] text-ink/50">{PHP_FILES.length} fichiers · aucune dépendance · PDO préparé partout</span>
         </div>
         <div className="grid lg:grid-cols-[330px_minmax(0,1fr)]">
           <div className="max-h-[560px] overflow-y-auto border-b border-line lg:border-b-0 lg:border-r">
@@ -182,10 +295,10 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
                       selected.path === f.path ? "bg-navy text-white" : "hover:bg-royal/5"
                     }`}
                   >
-                    <span className={`font-mono text-[12px] font-semibold ${selected.path === f.path ? "text-white" : "text-navy"}`}>
+                    <span className={`truncate font-mono text-[12px] font-semibold ${selected.path === f.path ? "text-white" : "text-navy"}`}>
                       {f.path.split("/").pop()}
                     </span>
-                    <span className={`font-mono text-[10px] ${selected.path === f.path ? "text-white/50" : "text-ink/40"}`}>
+                    <span className={`shrink-0 font-mono text-[10px] ${selected.path === f.path ? "text-white/50" : "text-ink/40"}`}>
                       {f.content.split("\n").length} l.
                     </span>
                   </button>
@@ -221,7 +334,7 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
                 {selected.content.split("\n").map((l, i) => (
                   <span key={i} className="block whitespace-pre">
                     <span className="mr-4 inline-block w-8 select-none text-right text-white/25">{i + 1}</span>
-                    <span className={l.trim().startsWith("/*") || l.trim().startsWith("*") || l.trim().startsWith("//") ? "text-[#5f7d9c]" : l.trim().startsWith("<?php") ? "text-flagred font-bold" : undefined}>
+                    <span className={l.trim().startsWith("/*") || l.trim().startsWith("*") || l.trim().startsWith("//") || l.trim().startsWith("--") ? "text-[#5f7d9c]" : l.trim().startsWith("<?php") ? "text-flagred font-bold" : undefined}>
                       {l || " "}
                     </span>
                   </span>
@@ -269,7 +382,7 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
           <ul className="mt-2 space-y-1.5 text-[13px] text-ink/80">
             <li>· Passerelle SMS/e-mail <strong>simulée</strong> — le code OTP s'affiche dans un encart dédié (brancher OVH SMS / Twilio dans <code className="font-mono text-[12px]">api.php</code>)</li>
             <li>· Authentification simplifiée (mot de passe commun) — brancher le SSO intranet en production</li>
-            <li>· Pas de CSRF/limiteurs — à ajouter avant toute exposition réseau</li>
+            <li>· Paquets vérifiés par empreintes SHA-256 mais non signés (PKI à ajouter avant exposition réseau)</li>
           </ul>
         </div>
         <div className="rv is-in border border-line border-l-4 border-l-crimson bg-white px-5 py-4">
@@ -277,13 +390,14 @@ export default function PhpVersion({ notify }: { notify: Notify }) {
           <ul className="mt-2 space-y-1.5 text-[13px] text-ink/80">
             <li>· Scellement <strong>SHA-256</strong>, horodatage serveur, signatures canvas persistées en base</li>
             <li>· <strong>Chaîne d'audit vérifiable</strong> (bouton « Vérifier l'intégrité » dans l'admin)</li>
-            <li>· Exports CSV/PDF/JSON, calendrier, mode dégradé et resynchronisation — de bout en bout</li>
+            <li>· <strong>Mises à jour de bout en bout</strong> : paquet → vérification → sauvegarde → migration → rollback</li>
           </ul>
         </div>
       </div>
 
-      <p className="mt-6 text-center font-mono text-[10.5px] uppercase tracking-[0.16em] text-ink/40">
-        ⚠ Supprimer install.php après installation en environnement réel — pack fourni pour démonstration, données fictives
+      <p className="mt-6 flex items-center justify-center gap-2 text-center font-mono text-[10.5px] uppercase tracking-[0.16em] text-ink/40">
+        <IcLink className="h-3.5 w-3.5" />
+        ⚠ Supprimer install.php et update.php après usage en environnement réel — pack fourni pour démonstration, données fictives
       </p>
     </div>
   );

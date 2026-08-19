@@ -1,0 +1,18 @@
+{
+  "version": "1.1.0",
+  "min_current": "1.0.0",
+  "release_date": "2026-03-02",
+  "titre": "PJC 1.1.0 — Note d'agent & journal des envois OTP",
+  "notes": [
+    "Nouveau champ « note d'agent » sur les pointages",
+    "Table otp_logs — traçabilité des envois (conservation 24 h)",
+    "Champ photo optionnel sur les fiches personnes"
+  ],
+  "migrations": [
+    "migrations/001_v1.1_note_agent.sql"
+  ],
+  "files": {
+    "version.php": "REMPLACER-PAR-SHA256-DU-FICHIER",
+    "migrations/001_v1.1_note_agent.sql": "REMPLACER-PAR-SHA256-DU-FICHIER"
+  }
+}

@@ -51,6 +51,25 @@ DONNÉES & SÉCURITÉ
     démonstration uniquement.
 
 ----------------------------------------------------------------
+MISES À JOUR (paquet auto-installable)
+----------------------------------------------------------------
+  1. Générer le paquet : application web → onglet « Version PHP »
+     → « Générer le paquet de mise à jour v1.1.0 » (empreintes
+     SHA-256 réelles), ou composer un .zip soi-même :
+     update.manifest.json + fichiers + migrations/ (format
+     documenté dans update.manifest.exemple.json).
+  2. Ouvrir http://localhost/pjc/update.php, déposer le paquet,
+     mot de passe pjc2026 → « Vérifier » (à blanc) puis
+     « Installer la mise à jour ».
+  3. L'installateur contrôle les empreintes et les versions,
+     sauvegarde les fichiers écrasés (backups/), applique les
+     migrations SQL (table migrations_appliquees), remplace les
+     fichiers, met à jour version.php et audite l'opération.
+  4. En cas d'anomalie : rollback.php restaure les fichiers
+     sauvegardés (les migrations SQL restent en base).
+  Prérequis : extension PHP « zip » (activée par défaut, XAMPP).
+
+----------------------------------------------------------------
 CONTENU
 ----------------------------------------------------------------
   install.php            Installateur automatique (schéma + seeds)

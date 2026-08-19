@@ -6,10 +6,18 @@
 error_reporting(E_ALL);
 ini_set('display_errors', '1');
 
+require_once dirname(__DIR__) . '/version.php';
+
 if (file_exists(__DIR__ . '/../config.inc.php')) {
     require __DIR__ . '/../config.inc.php';
 }
 session_start();
+
+/** Version courante (marqueur tenu à jour par update.php). */
+function current_version(): string
+{
+    return defined('PJC_VERSION') ? PJC_VERSION : '1.0.0';
+}
 
 /* ----------------------------- PDO ----------------------------- */
 
